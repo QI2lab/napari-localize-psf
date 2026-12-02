@@ -93,6 +93,10 @@ def test_real_json_dialogs_are_parented_and_roundtrip(
     widget.exclude_edges.setChecked(False)
     widget.edge_margin.setValue(3)
     widget.collapse_priors.setChecked(False)
+    crop = (1, 4, 2, 9, 3, 11)
+    for i in range(3):
+        for j in (0, 1):
+            widget.geometry.item(i, j).setText(str(crop[2 * i + j]))
     widget.amplitude_min.setText("150")
     widget.amplitude_max.setText("5000")
     widget.fit_covariance.setCurrentText("Pass")
@@ -112,6 +116,8 @@ def test_real_json_dialogs_are_parented_and_roundtrip(
     assert LocalizationConfig.load(path).fit_filters == widget.current_config().fit_filters
     assert LocalizationConfig.load(path).return_covariance
     assert LocalizationConfig.load(path).fit_roi_size_um == (3.0, 1.5, 1.5)
+    assert LocalizationConfig.load(path).crop_zyx_px == crop
+    assert json.loads(path.read_text())["crop_zyx_px"] == list(crop)
     widget.fit_roi["z"].setValue(1.0)
     widget.threshold.setValue(0.7)
     widget.median_filter.setChecked(True)
@@ -119,6 +125,7 @@ def test_real_json_dialogs_are_parented_and_roundtrip(
     widget.exclude_edges.setChecked(True)
     widget.edge_margin.setValue(1)
     widget.collapse_priors.setChecked(True)
+    widget.geometry.item(1, 0).setText("0")
     widget._reset_fit_filters()
     select_real_file(path, widget)
     widget._load_json()
@@ -135,6 +142,9 @@ def test_real_json_dialogs_are_parented_and_roundtrip(
     assert widget.fit_convergence.currentText() == "Fail"
     assert widget._config_path == path
     assert tuple(box.value() for box in widget.fit_roi.values()) == (3.0, 1.5, 1.5)
+    assert (
+        widget.current_config().crop_zyx_px == widget.current_config().preview.crop_zyx_px == crop
+    )
     widget.model.setCurrentText("2d")
     assert not widget.fit_roi["z"].isEnabled()
     assert widget.fit_roi["y"].isEnabled() and widget.fit_roi["x"].isEnabled()
