@@ -53,10 +53,12 @@ jobs:
           install-mesa3d-offscreen: false
 
       - name: Install plugin test dependencies
-        run: |
-          # The test group includes upstream core APIs without GPU/example extras.
+        # The test group includes upstream core APIs without GPU/example extras.
+        run: >-
           uv sync --locked --only-group dev --only-group test --python ${{ matrix.python }}
-          uv pip install --no-deps --editable .
+
+      - name: Install plugin
+        run: uv pip install --no-deps --editable .
 
       - name: Lint and check formatting
         if: runner.os == 'Linux' && matrix.python == '3.14'

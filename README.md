@@ -4,13 +4,17 @@ A [napari] plugin for tuning spot detection and Gaussian localization with [loca
 
 ## Installation
 
-From this repository, install into your active napari environment:
+With your existing napari environment active, install the plugin from this repository:
 
 ```bash
-uv pip install . napari-ome-zarr napari-tiff "napari[all]"
+uv sync --locked --active --inexact
 ```
 
 ## Usage
+
+```bash
+napari
+```
 
 Open **Plugins → QI2lab Localization** in napari.
 

@@ -1073,6 +1073,7 @@ class LocalizationWidget(QWidget):
         else:
             spacing = tuple(float(self.geometry.item(i, 2).text()) for i in range(3))
             origin = tuple(float(self.geometry.item(i, 3).text()) for i in range(3))
+        crop = tuple(int(self.geometry.item(i, j).text()) for i in range(3) for j in (0, 1))
         parameters = {}
         for row, name in enumerate(self.parameter_names):
             values = [self.parameters.item(row, column).text().strip() for column in range(3)]
@@ -1119,6 +1120,7 @@ class LocalizationWidget(QWidget):
                 self.optics["sigma_high"].value(),
             ),
             batch_axes=self.batch_all.isChecked(),
+            crop_zyx_px=crop,
             timepoint=self.indices["timepoint"].value(),
             channel=self.indices["channel"].value()
             if "c" in self.axes.text()
@@ -1126,9 +1128,7 @@ class LocalizationWidget(QWidget):
             preview=PreviewSettings(
                 axes=self.axes.text().strip().lower(),
                 **{key: self.indices[key].value() for key in ("timepoint", "channel", "z_plane")},
-                crop_zyx_px=tuple(
-                    int(self.geometry.item(i, j).text()) for i in range(3) for j in (0, 1)
-                ),
+                crop_zyx_px=crop,
             ),
             provenance=package_versions(),
         )
