@@ -16,11 +16,25 @@ Open **Plugins → QI2lab Localization** in napari.
 
 1. Load an OME-Zarr store or OME-TIFF image and check its calibration. The highest
    resolution is selected automatically.
-2. Preview U-FISH detections and adjust the model, threshold, and edge filtering.
-3. Preview 2D or 3D Gaussian fits and tune their bounds and acceptance filters.
-   Optional tilted 3D fitting calibrates a shared Y–Z angle automatically.
+2. In **U-FISH**, select the detection weights, threshold, and edge filtering.
+   Generic and SunTag checkpoints are available as `.pth` or `.onnx`; use
+   **Choose local weights** for a custom checkpoint. SunTag `.pth` is the default.
+3. Select a **Gaussian model** in **Data**, then preview and tune its fit bounds
+   and acceptance filters in **Fits**:
+
+   | Gaussian model | Fit |
+   | --- | --- |
+   | 3D Gaussian (default) | Shared X/Y width and a separate Z width |
+   | Symmetric 2D Gaussian | One shared X/Y width per XY plane |
+   | Asymmetric 2D Gaussian | Independent X and Y widths per XY plane |
+   | Tilted 3D Gaussian | Three principal widths with an automatically calibrated shared Y–Z tilt |
+
+   Asymmetric 2D and tilted 3D use the `sxy` bounds and initial-value policy for
+   both independently fitted lateral widths. Switching models within the same
+   dimensionality keeps the preview detections and requires a new fit preview.
 4. Save the JSON settings and select **Copy batch command** to run localization
-   from your terminal.
+   from your terminal. Detection weights, Gaussian model and calibrated tilt
+   are preserved in JSON for the upstream batch runner.
 5. Load completed localizations in **Batch results** to overlay them on the image.
 
 Use **Tracking** to preview trajectories or track the full dataset. Saved results

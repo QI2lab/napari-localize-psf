@@ -66,7 +66,9 @@ def select_real_file():
 @pytest.mark.parametrize(
     "weights",
     [
+        "v1.0-alldata-ufish_c32.onnx",
         "v1.0-alldata-ufish_c32.pth",
+        "finetune_models/v1.0.1-suntag_model.onnx",
         "finetune_models/v1.0.1-MERFISH_model.pth",
         "custom trained weights.pth",
     ],
@@ -78,7 +80,7 @@ def test_real_json_dialogs_are_parented_and_roundtrip(
     widget = LocalizationWidget(viewer)
     qtbot.addWidget(widget)
     path = tmp_path / "settings.json"
-    assert widget.weights.isEditable() and widget.weights.count() == 11
+    assert widget.weights.isEditable() and widget.weights.count() == 13
     assert widget.weights.currentText() == LocalizationConfig().ufish_weights
     assert widget.weights.currentText() == "finetune_models/v1.0.1-suntag_model.pth"
     assert widget.threshold.value() == LocalizationConfig().intensity_threshold == 0.1
@@ -125,7 +127,7 @@ def test_real_json_dialogs_are_parented_and_roundtrip(
     assert widget.current_config().intensity_threshold == 0.1
     assert not widget.median_filter.isChecked()
     assert widget.weights.currentText() == weights
-    assert widget.weights.count() == 11
+    assert widget.weights.count() == 13
     assert not widget.exclude_edges.isChecked() and not widget.edge_margin.isEnabled()
     assert widget.edge_margin.value() == 3
     assert not widget.collapse_priors.isChecked()
@@ -135,10 +137,10 @@ def test_real_json_dialogs_are_parented_and_roundtrip(
     assert widget.fit_convergence.currentText() == "Fail"
     assert widget._config_path == path
     assert tuple(box.value() for box in widget.fit_roi.values()) == (3.0, 1.5, 1.5)
-    widget.model.setCurrentText("2d")
+    widget.model.setCurrentText("Symmetric 2D Gaussian")
     assert not widget.fit_roi["z"].isEnabled()
     assert widget.fit_roi["y"].isEnabled() and widget.fit_roi["x"].isEnabled()
-    widget.model.setCurrentText("3d")
+    widget.model.setCurrentText("3D Gaussian")
     assert widget.fit_roi["z"].isEnabled()
 
 
@@ -287,7 +289,15 @@ def test_copy_command_quotes_paths_and_saves_current_settings(
 
 
 @pytest.mark.parametrize(
-    "action", ["_choose_tiff", "_choose_zarr", "_save_json", "_load_json", "_choose_results"]
+    "action",
+    [
+        "_choose_tiff",
+        "_choose_zarr",
+        "_choose_weights",
+        "_save_json",
+        "_load_json",
+        "_choose_results",
+    ],
 )
 def test_cancelled_dialog_keeps_current_settings(viewer, qtbot, select_real_file, action):
     viewer.add_image(np.ones((5, 11, 13)), units="um")
@@ -342,3 +352,54 @@ def test_invalid_axis_labels_prevent_preview_and_export(viewer, qtbot):
     widget._copy_json()
     assert "manual calibration" in widget.status.text()
     assert not widget._busy
+
+
+@pytest.mark.parametrize("suffix", [".pth", ".onnx"])
+def test_local_weights_dialog_selects_checkpoint(viewer, qtbot, tmp_path, select_real_file, suffix):
+    viewer.add_image(np.ones((5, 11, 13)), units="um")
+    widget = LocalizationWidget(viewer)
+    qtbot.addWidget(widget)
+    weights = tmp_path / f"custom weights{suffix}"
+    weights.touch()
+    select_real_file(weights, widget)
+    widget._choose_weights()
+    assert widget.weights.currentText() == str(weights)
+    assert widget.current_config().ufish_weights == str(weights)
+    assert widget.weights.count() == 13
+    assert not widget._busy and widget._worker is None
+
+
+@pytest.mark.parametrize(
+    "label,dimensions,psf",
+    [
+        ("3D Gaussian", "3d", "gaussian"),
+        ("Symmetric 2D Gaussian", "2d", "gaussian"),
+        ("Asymmetric 2D Gaussian", "2d", "asymmetric_gaussian"),
+        ("Tilted 3D Gaussian", "3d", "tilted_gaussian"),
+    ],
+)
+def test_gaussian_choices_roundtrip_through_real_json_dialogs(
+    viewer, qtbot, tmp_path, select_real_file, label, dimensions, psf
+):
+    viewer.add_image(np.ones((5, 11, 13)), units="um")
+    widget = LocalizationWidget(viewer)
+    qtbot.addWidget(widget)
+    assert widget.model.count() == 4
+    widget.model.setCurrentText(label)
+    config = widget.current_config()
+    assert config.fit_model == dimensions and config.psf_model == psf
+    assert widget.parameters.isRowHidden(3) == (dimensions == "2d")
+    assert widget.parameters.isRowHidden(5) == (dimensions == "2d")
+    assert widget.fit_roi["z"].isEnabled() == (dimensions == "3d")
+    assert widget.tilt_status.isHidden() == (psf != "tilted_gaussian")
+    path = tmp_path / "settings.json"
+    select_real_file(path, widget)
+    widget._save_json()
+    assert LocalizationConfig.load(path) == config
+    widget.model.setCurrentText("Symmetric 2D Gaussian" if dimensions == "3d" else "3D Gaussian")
+    select_real_file(path, widget)
+    widget._load_json()
+    assert widget.model.currentText() == label
+    assert widget.current_config() == config
+    assert json.loads(widget.config_view.toPlainText())["psf_model"] == psf
+    assert not widget._busy and widget._worker is None

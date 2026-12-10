@@ -93,6 +93,7 @@ class LocalizationWidget(QWidget):
         self._fit_layer: Points | None = None
         self._psf_result: PSFAnalysis | None = None
         self._tilt_yz_rad: float | None = None
+        self._model_dimensions = "3d"
         self.tilt_status = QLabel("Tilt calibration runs during the fit preview.", self)
         self.fit_filter_status = QLabel("Run a GPU fit preview to filter its results.", self)
         self.psf_button = QPushButton("Average PSF and fit field curvature", self)
@@ -175,8 +176,18 @@ class LocalizationWidget(QWidget):
         self.axes.editingFinished.connect(self._refresh_geometry)
         form.addRow("Layer axes", self.axes)
         self.model = QComboBox()
-        self.model.addItems(["3d", "2d"])
-        self.model.currentTextChanged.connect(self._model_changed)
+        for label, settings in (
+            ("3D Gaussian", ("3d", "gaussian")),
+            ("Symmetric 2D Gaussian", ("2d", "gaussian")),
+            ("Asymmetric 2D Gaussian", ("2d", "asymmetric_gaussian")),
+            ("Tilted 3D Gaussian", ("3d", "tilted_gaussian")),
+        ):
+            self.model.addItem(label, settings)
+        self.model.setToolTip(
+            "2D fits each XY plane with a shared width (symmetric) or independent X/Y "
+            "widths (asymmetric). Tilted 3D calibrates a shared Y–Z angle from isolated spots."
+        )
+        self.model.currentIndexChanged.connect(self._model_changed)
         form.addRow("Gaussian model", self.model)
         self.indices: dict[str, QSpinBox] = {}
         for key, label in (
@@ -226,7 +237,7 @@ class LocalizationWidget(QWidget):
         self.blend.setChecked(True)
         self.blend.toggled.connect(self._invalidate_detection)
         form.addRow(self.blend)
-        self.median_filter = QCheckBox("GPU median noise suppression before U-FISH")
+        self.median_filter = QCheckBox("Median noise suppression before U-FISH")
         self.median_filter.setChecked(defaults.ufish_median_filter)
         self.median_filter.setToolTip(
             "Apply a 3×3×3 spatial median filter (3×3 in 2D) with reflected borders. "
@@ -271,7 +282,7 @@ class LocalizationWidget(QWidget):
         self.weights = QComboBox()
         self.weights.setEditable(True)
         self.weights.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.weights.addItem("v1.0-alldata-ufish_c32.pth")
+        self.weights.addItems(["v1.0-alldata-ufish_c32.onnx", "v1.0-alldata-ufish_c32.pth"])
         self.weights.addItems(
             [
                 f"finetune_models/v1.0.1-{name}_model.pth"
@@ -289,13 +300,17 @@ class LocalizationWidget(QWidget):
                 )
             ]
         )
+        self.weights.addItem("finetune_models/v1.0.1-suntag_model.onnx")
         self.weights.setCurrentText(defaults.ufish_weights)
         self.weights.setToolTip(
-            "Select published U-FISH weights or enter a custom checkpoint path. "
+            "Select published U-FISH weights or enter a local .pth/.onnx checkpoint path. "
             "The selected value is saved in JSON for preview and batch prediction."
         )
         self.weights.currentTextChanged.connect(self._invalidate_detection)
         form.addRow("U-FISH model", self.weights)
+        choose_weights = QPushButton("Choose local weights")
+        choose_weights.clicked.connect(self._choose_weights)
+        form.addRow(choose_weights)
         self.inference_batch = QSpinBox()
         self.inference_batch.setRange(1, 4096)
         self.inference_batch.setValue(defaults.inference_batch_size)
@@ -312,10 +327,6 @@ class LocalizationWidget(QWidget):
 
         form = QFormLayout(fit_page)
         form.setRowWrapPolicy(QFormLayout.WrapLongRows)
-        self.tilt = QCheckBox("Tilted Gaussian with automatic Y–Z calibration")
-        self.tilt.setToolTip("Calibrate from isolated 3D spots and save the angle for batch reuse.")
-        self.tilt.toggled.connect(self._invalidate_tilt)
-        form.addRow(self.tilt)
         self.tilt_status.setWordWrap(True)
         form.addRow(self.tilt_status)
         self.fit_roi: dict[str, QDoubleSpinBox] = {}
@@ -346,7 +357,7 @@ class LocalizationWidget(QWidget):
             self.parameters.setCellWidget(row_index, 3, QCheckBox())
         form.addRow(self.parameters)
         note = QLabel(
-            "Positions and widths: µm. Center bounds and initial values are offsets from each U-FISH prior, limited to its ROI. Blank values use upstream estimates / ROI limits. For tilted fits, sxy bounds apply to both principal lateral widths. 2D fixes cz and sz."
+            "Positions and widths: µm. Center bounds and initial values are offsets from each U-FISH prior, limited to its ROI. Blank values use upstream estimates / ROI limits. For asymmetric 2D and tilted 3D fits, sxy bounds apply to both independently fitted lateral widths. 2D fixes cz and sz."
         )
         note.setWordWrap(True)
         form.addRow(note)
@@ -761,8 +772,8 @@ class LocalizationWidget(QWidget):
                 self.results_path.setText(directory)
         self.indices["source_channel"].setValue(metadata.get("source_channel", 0))
         self.tracking_channel.setValue(metadata.get("source_channel", 0))
-        if layer.ndim == 2:
-            self.model.setCurrentText("2d")
+        if layer.ndim == 2 and self.model.currentData()[0] != "2d":
+            self.model.setCurrentText("Symmetric 2D Gaussian")
         for name in _SOURCE_EVENTS:
             getattr(layer.events, name).connect(self._source_changed)
         self._refresh_geometry()
@@ -817,15 +828,19 @@ class LocalizationWidget(QWidget):
         """Expose only the free parameters of the selected native plane/volume fit."""
         if not hasattr(self, "parameters"):
             return
-        plane = self.model.currentText() == "2d"
+        dimensions, psf_model = self.model.currentData()
+        previous_dimensions = self._model_dimensions
+        self._model_dimensions = dimensions
+        plane = dimensions == "2d"
         for row in (3, 5):
             self.parameters.setRowHidden(row, plane)
         self.blend.setEnabled(not plane)
         self.fit_roi["z"].setEnabled(not plane)
-        self.tilt.setEnabled(not plane)
-        if plane:
-            self.tilt.setChecked(False)
-        self._invalidate_data()
+        self.tilt_status.setVisible(psf_model == "tilted_gaussian")
+        if dimensions != previous_dimensions:
+            self._invalidate_data()
+        else:
+            self._invalidate_tilt()
 
     def _invalidate_tilt(self, *args: object) -> None:
         """Recalibrate after changing the model while retaining valid U-FISH priors."""
@@ -1071,14 +1086,15 @@ class LocalizationWidget(QWidget):
                 ),
                 fixed=self.parameters.cellWidget(row, 3).isChecked(),
             )
+        dimensions, psf_model = self.model.currentData()
         return LocalizationConfig(
             input_uri=self._layer.metadata.get("napari_localize_psf", {}).get(
                 "input_uri", self._layer.source.path or ""
             ),
             source_layer=self._layer.name,
-            fit_model=self.model.currentText(),
-            psf_model="tilted_gaussian" if self.tilt.isChecked() else "gaussian",
-            psf_tilt_yz_rad=self._tilt_yz_rad if self.tilt.isChecked() else None,
+            fit_model=dimensions,
+            psf_model=psf_model,
+            psf_tilt_yz_rad=self._tilt_yz_rad if psf_model == "tilted_gaussian" else None,
             blend_3d=self.blend.isChecked(),
             ufish_median_filter=self.median_filter.isChecked(),
             intensity_threshold=self.threshold.value(),
@@ -1645,6 +1661,18 @@ class LocalizationWidget(QWidget):
             return
         self._start(partial(optical_parameters, config), "Optical bounds")
 
+    def _choose_weights(self) -> None:
+        """Select a local U-FISH checkpoint for preview and exported batch settings."""
+        current = Path(self.weights.currentText()).expanduser()
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choose U-FISH weights",
+            str(current.parent) if current.is_file() else "",
+            "U-FISH weights (*.pth *.onnx)",
+        )
+        if path:
+            self.weights.setCurrentText(path)
+
     def _choose_tiff(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -1735,9 +1763,13 @@ class LocalizationWidget(QWidget):
             )
             if config.input_uri != source:
                 raise ValueError("Open the configuration's input image before loading its settings")
-        self.model.setCurrentText(config.fit_model)
-        with QSignalBlocker(self.tilt):
-            self.tilt.setChecked(config.psf_model == "tilted_gaussian")
+        self.model.setCurrentIndex(
+            next(
+                index
+                for index in range(self.model.count())
+                if self.model.itemData(index) == (config.fit_model, config.psf_model)
+            )
+        )
         self.axes.setText(config.preview.axes)
         self.path.setText(config.input_uri)
         self.blend.setChecked(config.blend_3d)
