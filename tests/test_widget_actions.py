@@ -373,8 +373,8 @@ def test_local_weights_dialog_selects_checkpoint(viewer, qtbot, tmp_path, select
     weights.touch()
     select_real_file(weights, widget)
     widget._choose_weights()
-    assert widget.weights.currentText() == str(weights)
-    assert widget.current_config().ufish_weights == str(weights)
+    assert Path(widget.weights.currentText()) == weights
+    assert Path(widget.current_config().ufish_weights) == weights
     assert widget.weights.count() == 13
     assert not widget._busy and widget._worker is None
 
