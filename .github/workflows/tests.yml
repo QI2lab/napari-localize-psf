@@ -27,6 +27,8 @@ jobs:
       NAPARI_CONFIG: ""
       PYTHONUTF8: "1"
       MPLBACKEND: Agg
+      # Override the application default for every command in each matrix job.
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
