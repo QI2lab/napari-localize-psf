@@ -10,3 +10,518 @@ contributions:
   widgets:
     - command: napari-localize-psf.widget
       display_name: QI2lab Localization
+  configurations:
+    data:
+      title: Data
+      properties:
+        path:
+          title: Input
+          type: string
+          default: ''
+        axes:
+          title: Layer axes
+          type: string
+          default: zyx
+        model:
+          title: Gaussian model
+          type: string
+          default: 3D Gaussian
+          enum:
+          - 3D Gaussian
+          - Symmetric 2D Gaussian
+          - Asymmetric 2D Gaussian
+          - Tilted 3D Gaussian
+        indices_timepoint:
+          title: Preview time
+          type: integer
+          default: 0
+        indices_channel:
+          title: Layer channel
+          type: integer
+          default: 0
+        indices_z_plane:
+          title: 2D Z plane
+          type: integer
+          default: 0
+        indices_source_channel:
+          title: Source channel for batch
+          type: integer
+          default: 0
+        geometry_z_0:
+          title: Z Start px
+          type: string
+          default: '0'
+        geometry_z_1:
+          title: Z Stop px
+          type: string
+          default: '1'
+        geometry_z_2:
+          title: Z Voxel µm
+          type: string
+          default: '0.2'
+        geometry_z_3:
+          title: Z Origin µm
+          type: string
+          default: '0'
+        geometry_y_0:
+          title: Y Start px
+          type: string
+          default: '0'
+        geometry_y_1:
+          title: Y Stop px
+          type: string
+          default: '1'
+        geometry_y_2:
+          title: Y Voxel µm
+          type: string
+          default: '0.1'
+        geometry_y_3:
+          title: Y Origin µm
+          type: string
+          default: '0'
+        geometry_x_0:
+          title: X Start px
+          type: string
+          default: '0'
+        geometry_x_1:
+          title: X Stop px
+          type: string
+          default: '1'
+        geometry_x_2:
+          title: X Voxel µm
+          type: string
+          default: '0.1'
+        geometry_x_3:
+          title: X Origin µm
+          type: string
+          default: '0'
+        manual:
+          title: Use manual calibration
+          type: boolean
+          default: false
+          description: Use manual calibration
+    detection:
+      title: U-FISH
+      properties:
+        blend:
+          title: Blend enhancement along Z, Y, and X
+          type: boolean
+          default: true
+          description: Blend enhancement along Z, Y, and X
+        median_filter:
+          title: Median noise suppression before U-FISH
+          type: boolean
+          default: true
+          description: Median noise suppression before U-FISH
+        threshold:
+          title: Intensity threshold
+          type: number
+          default: 0.1
+        collapse_priors:
+          title: Collapse nearby priors and fits
+          type: boolean
+          default: true
+          description: Collapse nearby priors and fits
+        exclude_edges:
+          title: Exclude centroids near data edges
+          type: boolean
+          default: true
+          description: Exclude centroids near data edges
+        edge_margin:
+          title: Edge margin (voxels)
+          type: integer
+          default: 1
+        weights:
+          title: U-FISH model
+          type: string
+          default: finetune_models/v1.0.1-suntag_model.pth
+        inference_batch:
+          title: Inference batch size
+          type: integer
+          default: 32
+    fits:
+      title: Fits
+      properties:
+        fit_roi_z:
+          title: Fit ROI Z (µm)
+          type: number
+          default: 3.0
+        fit_roi_y:
+          title: Fit ROI Y (µm)
+          type: number
+          default: 1.5
+        fit_roi_x:
+          title: Fit ROI X (µm)
+          type: number
+          default: 1.5
+        parameters_amp_0:
+          title: amp Lower
+          type: string
+          default: '0.0'
+        parameters_amp_1:
+          title: amp Upper
+          type: string
+          default: ''
+        parameters_amp_2:
+          title: amp Initial
+          type: string
+          default: ''
+        parameters_amp_3:
+          title: amp Fixed
+          type: boolean
+          default: false
+          description: amp Fixed
+        parameters_cx_0:
+          title: cx Lower
+          type: string
+          default: ''
+        parameters_cx_1:
+          title: cx Upper
+          type: string
+          default: ''
+        parameters_cx_2:
+          title: cx Initial
+          type: string
+          default: ''
+        parameters_cx_3:
+          title: cx Fixed
+          type: boolean
+          default: false
+          description: cx Fixed
+        parameters_cy_0:
+          title: cy Lower
+          type: string
+          default: ''
+        parameters_cy_1:
+          title: cy Upper
+          type: string
+          default: ''
+        parameters_cy_2:
+          title: cy Initial
+          type: string
+          default: ''
+        parameters_cy_3:
+          title: cy Fixed
+          type: boolean
+          default: false
+          description: cy Fixed
+        parameters_cz_0:
+          title: cz Lower
+          type: string
+          default: ''
+        parameters_cz_1:
+          title: cz Upper
+          type: string
+          default: ''
+        parameters_cz_2:
+          title: cz Initial
+          type: string
+          default: ''
+        parameters_cz_3:
+          title: cz Fixed
+          type: boolean
+          default: false
+          description: cz Fixed
+        parameters_sxy_0:
+          title: sxy Lower
+          type: string
+          default: '0.08'
+        parameters_sxy_1:
+          title: sxy Upper
+          type: string
+          default: '0.65'
+        parameters_sxy_2:
+          title: sxy Initial
+          type: string
+          default: '0.15'
+        parameters_sxy_3:
+          title: sxy Fixed
+          type: boolean
+          default: false
+          description: sxy Fixed
+        parameters_sz_0:
+          title: sz Lower
+          type: string
+          default: '0.12'
+        parameters_sz_1:
+          title: sz Upper
+          type: string
+          default: '0.65'
+        parameters_sz_2:
+          title: sz Initial
+          type: string
+          default: '0.35'
+        parameters_sz_3:
+          title: sz Fixed
+          type: boolean
+          default: false
+          description: sz Fixed
+        parameters_bg_0:
+          title: bg Lower
+          type: string
+          default: '0.0'
+        parameters_bg_1:
+          title: bg Upper
+          type: string
+          default: ''
+        parameters_bg_2:
+          title: bg Initial
+          type: string
+          default: ''
+        parameters_bg_3:
+          title: bg Fixed
+          type: boolean
+          default: false
+          description: bg Fixed
+        optics_numerical_aperture:
+          title: NA
+          type: number
+          default: 1.35
+        optics_wavelength_um:
+          title: Wavelength µm
+          type: number
+          default: 0.515
+        optics_refractive_index:
+          title: Refractive index
+          type: number
+          default: 1.4
+        optics_sigma_low:
+          title: Lower sigma factor
+          type: number
+          default: 0.5
+        optics_sigma_high:
+          title: Upper sigma factor
+          type: number
+          default: 2.0
+        estimator:
+          title: Estimator
+          type: string
+          default: MLE
+          enum:
+          - MLE
+          - LSE
+        solver_max_number_iterations:
+          title: Iteration limit
+          type: integer
+          default: 200
+        solver_roi_batch_size:
+          title: ROIs per batch
+          type: integer
+          default: 32
+        solver_tolerance:
+          title: Tolerance
+          type: number
+          default: 1.0e-06
+        covariance:
+          title: Compute covariance and uncertainty diagnostics
+          type: boolean
+          default: false
+          description: Compute covariance and uncertainty diagnostics
+    filters:
+      title: Fit filters
+      properties:
+        amplitude_min:
+          title: Minimum amplitude (counts)
+          type: string
+          default: ''
+        amplitude_max:
+          title: Maximum amplitude (counts)
+          type: string
+          default: ''
+        fit_convergence:
+          title: Converged
+          type: string
+          default: All
+          enum:
+          - All
+          - Pass
+          - Fail
+        fit_covariance:
+          title: Covariance valid
+          type: string
+          default: All
+          enum:
+          - All
+          - Pass
+          - Fail
+    batch:
+      title: Export / batch
+      properties:
+        batch_all:
+          title: Batch all timepoints and channels
+          type: boolean
+          default: true
+          description: Batch all timepoints and channels
+        output:
+          title: Output directory
+          type: string
+          default: ''
+    results:
+      title: Batch results
+      properties:
+        results_path:
+          title: Saved results
+          type: string
+          default: ''
+        results_all_timepoints:
+          title: All timepoints
+          type: boolean
+          default: true
+          description: All timepoints
+        results_timepoint:
+          title: Timepoint
+          type: integer
+          default: 0
+        results_all_channels:
+          title: All channels
+          type: boolean
+          default: true
+          description: All channels
+        results_channel:
+          title: Channel
+          type: integer
+          default: 0
+    tracking:
+      title: Tracking
+      properties:
+        tracking_path:
+          title: Tracking path
+          type: string
+          default: ''
+        tracking_frames_first:
+          title: First frame
+          type: integer
+          default: 0
+        tracking_frames_last:
+          title: Last frame
+          type: integer
+          default: 49
+        tracking_dimensions:
+          title: Link positions
+          type: string
+          default: 3d
+          enum:
+          - 3d
+          - 2d
+        tracking_frame_interval:
+          title: Frame interval (s)
+          type: number
+          default: 0.0
+        tracking_ranges_z:
+          title: Maximum search range Z (µm)
+          type: number
+          default: 1.0
+        tracking_ranges_y:
+          title: Maximum search range Y (µm)
+          type: number
+          default: 1.0
+        tracking_ranges_x:
+          title: Maximum search range X (µm)
+          type: number
+          default: 1.0
+        tracking_memory:
+          title: Allowed missing frames
+          type: integer
+          default: 2
+        tracking_min_length:
+          title: Minimum detections per track
+          type: integer
+          default: 10
+        tracking_adaptive_stop:
+          title: Adaptive stop (µm)
+          type: number
+          default: 0.0
+        tracking_adaptive_step:
+          title: Adaptive step factor
+          type: number
+          default: 0.95
+        tracking_converged:
+          title: Use converged localizations only
+          type: boolean
+          default: true
+          description: Use converged localizations only
+        tracking_all_channels:
+          title: Link all channels independently
+          type: boolean
+          default: false
+          description: Link all channels independently
+        tracking_channel:
+          title: Source channel
+          type: integer
+          default: 0
+    display:
+      title: Display
+      properties:
+        limit_tracks:
+          title: Limit tracks around the current timepoint
+          type: boolean
+          default: false
+          description: Limit tracks around the current timepoint
+        track_window:
+          title: Track time window (± frames)
+          type: integer
+          default: 10
+        roi_layers:
+          title: ROI Shapes layer
+          type: string
+          default: No ROI filter
+    psf:
+      title: PSF / field
+      properties:
+        psf_roi_z:
+          title: Psf roi z
+          type: integer
+          default: 11
+        psf_roi_y:
+          title: Psf roi y
+          type: integer
+          default: 21
+        psf_roi_x:
+          title: Psf roi x
+          type: integer
+          default: 21
+    session:
+      title: Session
+      properties:
+        tabs:
+          title: Selected tab
+          type: string
+          default: Data
+          enum:
+          - Data
+          - U-FISH
+          - Fits
+          - Fit filters
+          - Export / batch
+          - Batch results
+          - Tracking
+          - Display
+          - PSF / field
+        tracking_tabs:
+          title: Tracking tab
+          type: string
+          default: Tune
+          enum:
+          - Tune
+          - Run / results
+        remember:
+          title: Remember GUI parameters
+          description: Remember GUI parameters between sessions
+          type: boolean
+          default: true
+        source_uri:
+          title: Last image URI
+          type: string
+          default: ''
+        source_channel:
+          title: Last image source channel
+          type: integer
+          default: 0
+        layer_name:
+          title: Last image layer
+          type: string
+          default: ''
+        config_path:
+          title: Last localization JSON path
+          type: string
+          default: ''

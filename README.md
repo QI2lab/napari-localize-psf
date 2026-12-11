@@ -26,6 +26,15 @@ uv run napari
 
 Open **Plugins → QI2lab Localization** in napari.
 
+GUI parameters are remembered automatically between sessions using
+[napari's plugin preferences]. This includes detection and fitting parameters,
+filters, tracking, display options, and paths. Crop, calibration, and image indices
+are restored when the same image and source channel are loaded. A remembered ROI
+selection takes effect when its Shapes layer is available; image and ROI data
+must be loaded separately. To disable remembering parameters, open
+**File → Preferences → QI2lab Localization → Session** and clear
+**Remember GUI parameters**.
+
 1. Load an OME-Zarr store or OME-TIFF image and check its calibration. The highest
    resolution is selected automatically.
 2. In **U-FISH**, select the detection weights, threshold, and edge filtering.
@@ -71,3 +80,4 @@ plot focus tilt and field curvature.
 [napari]: https://napari.org/
 [localize-psf]: https://github.com/QI2lab/localize-psf
 [adaptive search]: https://soft-matter.github.io/trackpy/dev/tutorial/adaptive-search.html
+[napari's plugin preferences]: https://napari.org/stable/plugins/building_a_plugin/guides.html#configurations
