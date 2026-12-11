@@ -1098,7 +1098,7 @@ wheels = [
 [[package]]
 name = "localize-psf"
 version = "0.3.3"
-source = { git = "https://github.com/QI2lab/localize-psf.git?branch=main#9b393cf858edab04c97c7a91cbea943eb2ccaede" }
+source = { git = "https://github.com/QI2lab/localize-psf.git?branch=main#1a782d0250c8e0df1ddb71c5d42012154f16dbb3" }
 dependencies = [
     { name = "joblib" },
     { name = "matplotlib" },
@@ -1122,8 +1122,8 @@ example = [
 ]
 gpu = [
     { name = "cupy-cuda12x", extra = ["ctk"] },
-    { name = "pygpufit", version = "1.2.0", source = { url = "https://github.com/QI2lab/localize-psf/releases/download/gpufit-wheels-v1.2.0-r1/pygpufit-1.2.0-py3-none-linux_x86_64.whl" }, marker = "sys_platform != 'win32'" },
-    { name = "pygpufit", version = "1.2.0", source = { url = "https://github.com/QI2lab/localize-psf/releases/download/gpufit-wheels-v1.2.0-r1/pygpufit-1.2.0-py3-none-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
+    { name = "pygpufit", version = "1.2.0", source = { url = "https://github.com/QI2lab/localize-psf/releases/download/gpufit-wheels-v1.2.0-r2/pygpufit-1.2.0-py3-none-manylinux_2_28_x86_64.whl" }, marker = "sys_platform != 'win32'" },
+    { name = "pygpufit", version = "1.2.0", source = { url = "https://github.com/QI2lab/localize-psf/releases/download/gpufit-wheels-v1.2.0-r2/pygpufit-1.2.0-py3-none-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
 ]
 
 [[package]]
@@ -2440,7 +2440,7 @@ wheels = [
 [[package]]
 name = "pygpufit"
 version = "1.2.0"
-source = { url = "https://github.com/QI2lab/localize-psf/releases/download/gpufit-wheels-v1.2.0-r1/pygpufit-1.2.0-py3-none-linux_x86_64.whl" }
+source = { url = "https://github.com/QI2lab/localize-psf/releases/download/gpufit-wheels-v1.2.0-r2/pygpufit-1.2.0-py3-none-manylinux_2_28_x86_64.whl" }
 resolution-markers = [
     "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux'",
     "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
@@ -2450,7 +2450,7 @@ dependencies = [
     { name = "numpy" },
 ]
 wheels = [
-    { url = "https://github.com/QI2lab/localize-psf/releases/download/gpufit-wheels-v1.2.0-r1/pygpufit-1.2.0-py3-none-linux_x86_64.whl", hash = "sha256:b1f8b464f2ddc8fcd3a728544612e026deabdebb273c41ee2ca23f00f29f69b4" },
+    { url = "https://github.com/QI2lab/localize-psf/releases/download/gpufit-wheels-v1.2.0-r2/pygpufit-1.2.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:cf33103fb9d59818c098f90016f1d4250a0ad951aad8d4eafbe8014d6275b4bc" },
 ]
 
 [package.metadata]
@@ -2459,7 +2459,7 @@ requires-dist = [{ name = "numpy", specifier = ">=2.0" }]
 [[package]]
 name = "pygpufit"
 version = "1.2.0"
-source = { url = "https://github.com/QI2lab/localize-psf/releases/download/gpufit-wheels-v1.2.0-r1/pygpufit-1.2.0-py3-none-win_amd64.whl" }
+source = { url = "https://github.com/QI2lab/localize-psf/releases/download/gpufit-wheels-v1.2.0-r2/pygpufit-1.2.0-py3-none-win_amd64.whl" }
 resolution-markers = [
     "python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
@@ -2469,7 +2469,7 @@ dependencies = [
     { name = "numpy" },
 ]
 wheels = [
-    { url = "https://github.com/QI2lab/localize-psf/releases/download/gpufit-wheels-v1.2.0-r1/pygpufit-1.2.0-py3-none-win_amd64.whl", hash = "sha256:45ceff372f504a023bf730dad06efc83c4981eaa545afd2c8a0d3649e294c706" },
+    { url = "https://github.com/QI2lab/localize-psf/releases/download/gpufit-wheels-v1.2.0-r2/pygpufit-1.2.0-py3-none-win_amd64.whl", hash = "sha256:ce01b401b5b34ecccb8bd6571dcdef4f455616c4a24d539bf68d348b7ceadf68" },
 ]
 
 [package.metadata]
