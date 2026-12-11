@@ -42,7 +42,15 @@ _GROUPS = {
         "weights",
         "inference_batch",
     ),
-    "fits": ("fit_roi", "parameters", "optics", "estimator", "solver", "covariance"),
+    "fits": (
+        "fit_roi",
+        "show_fit_windows",
+        "parameters",
+        "optics",
+        "estimator",
+        "solver",
+        "covariance",
+    ),
     "filters": ("amplitude_min", "amplitude_max", "fit_convergence", "fit_covariance"),
     "batch": ("batch_all", "output"),
     "results": (

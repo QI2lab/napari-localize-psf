@@ -56,6 +56,32 @@ def layer_coordinates(
     )
 
 
+def fit_window_rectangles(
+    points_zyx_px: NDArray[np.floating],
+    shape_zyx: tuple[int, ...],
+    config: LocalizationConfig,
+) -> NDArray[np.float64]:
+    """Map upstream XY fit windows to four vertices in source-layer pixel axes.
+
+    Centroids and shape are crop-local ZYX pixels. Upstream rounds centroids,
+    converts full widths from µm to odd pixel counts, and clips to the preview.
+    Outlines follow pixel edges (start - 0.5, exclusive stop - 0.5), at each
+    centroid's Z plane and the preview's T/C indices. Copy the source layer's
+    transforms and units when displaying these vertices with napari Shapes.
+    """
+    from localize_psf.rois import get_centered_rois, get_roi_size
+
+    points = np.asarray(points_zyx_px, dtype=float)
+    sizes = get_roi_size(config.fit_roi_size_um[1:], config.voxel_size_zyx_um[1:], ensure_odd=True)
+    bounds = get_centered_rois(np.rint(points[:, 1:]).astype(int), sizes, [0, 0], shape_zyx[1:])
+    vertices = np.repeat(points[:, None, :], 4, axis=1)
+    vertices[:, :, 1] = bounds[:, [0, 0, 1, 1]] - 0.5
+    vertices[:, :, 2] = bounds[:, [2, 3, 3, 2]] - 0.5
+    return layer_coordinates(vertices.reshape(-1, 3), config).reshape(
+        len(points), 4, len(config.preview.axes)
+    )
+
+
 def open_images(viewer: Viewer, path: str) -> list[Image]:
     """Delegate file decoding entirely to the installed npe2 reader plugins.
 

@@ -57,6 +57,7 @@ from .config import (
 )
 from .data import (
     Preview,
+    fit_window_rectangles,
     layer_calibration,
     layer_coordinates,
     layer_frame_interval,
@@ -99,6 +100,7 @@ class LocalizationWidget(QWidget):
         self.detector = Detector()
         self._preview: Preview | None = None
         self._detection: tuple[np.ndarray, np.ndarray] | None = None
+        self._prior_layer: Points | None = None
         self._fit_layer: Points | None = None
         self._psf_result: PSFAnalysis | None = None
         self._tilt_yz_rad: float | None = None
@@ -356,7 +358,17 @@ class LocalizationWidget(QWidget):
                 "Converted upstream to an odd number of voxels."
             )
             self.fit_roi[axis] = box
+            if axis in "yx":
+                box.valueChanged.connect(self._update_fit_windows)
             form.addRow(f"Fit ROI {axis.upper()} (µm)", box)
+        self.show_fit_windows = QCheckBox("Show XY fit windows around U-FISH centroids")
+        self.show_fit_windows.setChecked(True)
+        self.show_fit_windows.setToolTip(
+            "Outlines show the pixels used for fitting at each centroid's Z plane. "
+            "Adjust Fit ROI X/Y to resize them. Windows stop at preview edges."
+        )
+        self.show_fit_windows.toggled.connect(self._update_fit_windows)
+        form.addRow(self.show_fit_windows)
         self.parameters = QTableWidget(7, 4)
         self.parameters.setHorizontalHeaderLabels(["Lower", "Upper", "Initial", "Fixed"])
         self.parameter_names = tuple(defaults.fit_parameters)
@@ -712,6 +724,8 @@ class LocalizationWidget(QWidget):
         """Keep source selection stable when result layers are added."""
         if self._closing:
             return
+        if self._prior_layer is not None and self._prior_layer not in self.viewer.layers:
+            self._prior_layer = None
         if self._fit_layer is not None and self._fit_layer not in self.viewer.layers:
             self._fit_layer = None
             self._clear_psf_analysis()
@@ -885,11 +899,31 @@ class LocalizationWidget(QWidget):
         """Threshold changes keep enhancement reusable but invalidate candidate points."""
         self._revision += 1
         self._detection = None
+        self._prior_layer = None
+        self.display.set_fit_windows(None)
         self._fit_layer = None
         self._tilt_yz_rad = None
         self.tilt_status.setText("Tilt calibration runs during the fit preview.")
         self.fit_filter_status.setText("Run a GPU fit preview to filter its results.")
         self._clear_psf_analysis()
+
+    def _update_fit_windows(self, *args: object) -> None:
+        """Resize display outlines from cached centroids without rerunning U-FISH."""
+        if self._closing:
+            return
+        if (
+            self._preview is None
+            or self._detection is None
+            or self._prior_layer is None
+            or not self.show_fit_windows.isChecked()
+        ):
+            self.display.set_fit_windows(None)
+            return
+        config = self._preview[2].model_copy(
+            update={"fit_roi_size_um": tuple(self.fit_roi[axis].value() for axis in "zyx")}
+        )
+        rectangles = fit_window_rectangles(self._detection[0], self._preview[0].shape, config)
+        self.display.set_fit_windows(self._prior_layer, rectangles)
 
     def _prior_policy_changed(self, *args: object) -> None:
         """Refresh existing priors through the shared detector's cached enhancement."""
@@ -1455,12 +1489,13 @@ class LocalizationWidget(QWidget):
             self._clear_psf_analysis()
             points, enhancement = detection
             source_config = preview[2]
-            self._replace_points(
+            self._prior_layer = self._replace_points(
                 "U-FISH priors",
                 layer_coordinates(points, source_config),
                 transforms,
                 pd.DataFrame(),
             )
+            self._update_fit_windows()
             enhanced_name = "U-FISH enhancement"
             if enhanced_name in self.viewer.layers:
                 self.viewer.layers.remove(enhanced_name)
@@ -1924,7 +1959,7 @@ class LocalizationWidget(QWidget):
         if self._layer is not None:
             for name in _SOURCE_EVENTS:
                 getattr(self._layer.events, name).disconnect(self._source_changed)
-        self._layer = self._preview = self._detection = self._fit_layer = None
+        self._layer = self._preview = self._detection = self._fit_layer = self._prior_layer = None
         self._clear_psf_analysis()
         self.layers.clear()
         if self._worker is not None:

@@ -15,6 +15,45 @@ from napari_localize_psf.data import prepare_preview
 pytestmark = [pytest.mark.integration, pytest.mark.gpu]
 
 
+@pytest.mark.parametrize("plane", [True, False])
+def test_fit_window_controls_update_cached_ufish_centroids(viewer, qtbot, plane):
+    from napari_localize_psf.data import fit_window_rectangles
+    from napari_localize_psf.widget import LocalizationWidget
+
+    image, _, spacing, origin = gaussian_image(plane)
+    viewer.add_image(
+        image[0] * 100 if plane else image * 100,
+        scale=spacing[1:] if plane else spacing,
+        translate=origin[1:] if plane else origin,
+        axis_labels=tuple("yx" if plane else "zyx"),
+        units="um",
+    )
+    widget = LocalizationWidget(viewer)
+    qtbot.addWidget(widget)
+    widget.run_detection()
+    qtbot.waitUntil(lambda: not widget._busy, timeout=60000)
+    assert widget._detection is not None and len(widget._detection[0]), widget.status.text()
+    detection, preview = widget._detection, widget._preview
+    assert len(viewer.layers["U-FISH fit windows"].data) == len(detection[0])
+    widget.fit_roi["y"].setValue(1.1)
+    widget.fit_roi["x"].setValue(1.9)
+    expected = fit_window_rectangles(detection[0], preview[0].shape, widget.current_config())
+    np.testing.assert_allclose(viewer.layers["U-FISH fit windows"].data, expected)
+    assert widget._detection is detection and widget._preview is preview
+    assert not widget._busy
+    widget.show_fit_windows.setChecked(False)
+    assert "U-FISH fit windows" not in viewer.layers
+    widget.show_fit_windows.setChecked(True)
+    np.testing.assert_allclose(viewer.layers["U-FISH fit windows"].data, expected)
+    widget.threshold.setValue(1e9)
+    assert "U-FISH fit windows" not in viewer.layers
+    widget.run_detection()
+    qtbot.waitUntil(lambda: not widget._busy, timeout=60000)
+    assert widget._detection is not None, widget.status.text()
+    assert not len(widget._detection[0])
+    assert not len(viewer.layers["U-FISH fit windows"].data)
+
+
 def test_asymmetric_2d_selector_keeps_priors_and_exports_matching_batch_model(viewer, qtbot):
     import json
 
