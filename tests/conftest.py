@@ -17,6 +17,18 @@ def pytest_configure(config: pytest.Config) -> None:
     os.environ["NAPARI_ENSURE_PLUGIN_MAIN_THREAD"] = "1"
 
 
+@pytest.fixture(autouse=True)
+def plugin_preferences():
+    """Reset the real napari settings model without writing user preferences."""
+    from napari.settings import get_plugin_settings
+
+    settings = get_plugin_settings("napari-localize-psf")
+    settings.config_path = None
+    settings.reset()
+    yield settings
+    settings.reset()
+
+
 @pytest.fixture
 def viewer(qtbot) -> Iterator[PublicOnlyProxy[napari.Viewer]]:
     # Napari's standard viewer factories mock the console/status checker/app

@@ -66,11 +66,13 @@ from .data import (
     source_coordinates,
 )
 from .display import DisplayControls
+from .preferences import GuiPreferences
 from .runtime import package_versions
 
 if TYPE_CHECKING:
     from napari import Viewer
     from napari.layers import Points
+    from napari.settings import PluginSettings
 
 type BatchOverlay = tuple[pd.DataFrame, dict[str, object], str, str, int]
 type PSFAnalysis = dict[str, Any]
@@ -90,7 +92,7 @@ class LocalizationWidget(QWidget):
 
     progress = Signal(str)
 
-    def __init__(self, napari_viewer: Viewer) -> None:
+    def __init__(self, napari_viewer: Viewer, *, preferences: PluginSettings | None = None) -> None:
         super().__init__()
         self.setMinimumWidth(480)
         self.viewer = napari_viewer
@@ -697,6 +699,7 @@ class LocalizationWidget(QWidget):
         self.results_all_channels.toggled.connect(self._results_available)
         self.tabs.currentChanged.connect(self._results_available)
         self.axes.editingFinished.connect(self._results_available)
+        self._preferences = GuiPreferences(self, preferences)
         self.viewer.layers.events.inserted.connect(self._refresh_layers)
         self.viewer.layers.events.removed.connect(self._refresh_layers)
         self._refresh_layers()
@@ -720,6 +723,8 @@ class LocalizationWidget(QWidget):
         if [self.layers.itemData(i) for i in range(self.layers.count())] == images:
             return
         current = self.layers.currentData()
+        if current is None:
+            current = self._preferences.preferred_layer(images)
         self.layers.blockSignals(True)
         self.layers.clear()
         for layer in images:
@@ -734,6 +739,7 @@ class LocalizationWidget(QWidget):
         """Use reader geometry, seed paths per dataset, and reject stale source work."""
         if self._closing:
             return
+        self._preferences.begin_source_change()
         if self._layer is not None:
             for name in _SOURCE_EVENTS:
                 getattr(self._layer.events, name).disconnect(self._source_changed)
@@ -741,6 +747,7 @@ class LocalizationWidget(QWidget):
         if self._layer is None:
             self._invalidate_data()
             self._results_available()
+            self._preferences.end_source_change()
             return
         layer = self._layer
         self._source_error = None
@@ -791,6 +798,7 @@ class LocalizationWidget(QWidget):
             getattr(layer.events, name).connect(self._source_changed)
         self._refresh_geometry()
         self._results_available()
+        self._preferences.end_source_change()
 
     def _source_changed(self, *args: object) -> None:
         """Invalidate cached data and calibration after edits to the source layer."""
@@ -1714,11 +1722,17 @@ class LocalizationWidget(QWidget):
 
     def _open(self) -> None:
         try:
-            images = open_images(self.viewer, self.path.text().strip())
+            # Readers insert layers before the adapter finishes source metadata.
+            # Select only prepared layers so temporary defaults are not saved.
+            with self.viewer.layers.events.inserted.blocker(self._refresh_layers):
+                images = open_images(self.viewer, self.path.text().strip())
             if not images:
                 raise ValueError("The reader returned no image layers")
+            preferred = self._preferences.preferred_layer(images)
             self._refresh_layers()
-            self.layers.setCurrentIndex(self.layers.findData(images[0]))
+            self.layers.setCurrentIndex(
+                self.layers.findData(preferred if preferred is not None else images[0])
+            )
             self._select_layer()
         except Exception as error:
             self._errored(error)
@@ -1900,6 +1914,7 @@ class LocalizationWidget(QWidget):
         Upstream inference is cooperative: an active worker keeps its detector
         alive until finished, then releases it without publishing stale results.
         """
+        self._preferences.shutdown()
         self._closing = True
         self._cancelled.set()
         self._revision += 1
