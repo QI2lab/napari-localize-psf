@@ -15,6 +15,8 @@ uv sync
 ```
 
 This creates the project environment with napari and the required image readers.
+The bundled `.python-version` selects Python 3.14 for the locked dependencies;
+uv downloads it automatically if needed.
 
 ## Usage
 

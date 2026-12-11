@@ -75,7 +75,7 @@ packages = ["src/napari_localize_psf"]
 allow-direct-references = true
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "docs", "examples", "pyproject.toml", "uv.lock", "README.md", "AGENTS.md"]
+include = ["src", "tests", "docs", "examples", "pyproject.toml", "uv.lock", ".python-version", "README.md", "AGENTS.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

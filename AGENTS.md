@@ -13,11 +13,12 @@
   when available and CPU otherwise. Keep backend setup and selection out of
   user-facing instructions and controls.
 - Follow upstream's Python minimum (currently >=3.12) without a plugin-specific
-  minor-version ceiling or interpreter pin. User installation is just `uv sync`
-  from this repository, creating a complete project environment with napari and
-  reader plugins. An existing napari environment is not required. Keep development
-  and test dependencies in the root pyproject's dependency groups rather than a
-  separate environment project.
+  minor-version ceiling in package metadata. Pin the project environment to
+  Python 3.14 in `.python-version` to match the locked native dependencies.
+  User installation is just `uv sync` from this repository, creating a complete
+  project environment with napari and reader plugins. An existing napari
+  environment is not required. Keep development and test dependencies in the
+  root pyproject's dependency groups rather than a separate environment project.
 - Keep napari, Qt/QtPy, npe2, and reader plugins out of the plugin's runtime
   dependencies. Include the host and readers in the default app dependency group;
   the test dependency group may also include them. Preserve the bundled
