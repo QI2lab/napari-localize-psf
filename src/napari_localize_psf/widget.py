@@ -65,6 +65,7 @@ from .data import (
     prepare_preview,
     source_coordinates,
 )
+from .display import DisplayControls
 from .runtime import package_versions
 
 if TYPE_CHECKING:
@@ -159,6 +160,12 @@ class LocalizationWidget(QWidget):
             scroll.setWidgetResizable(True)
             scroll.setWidget(page)
             self.tabs.addTab(scroll, title)
+
+        self.display = DisplayControls(self.viewer, lambda: self._layer)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.display)
+        self.tabs.insertTab(self.tabs.count() - 1, scroll, "Display")
 
         form = QFormLayout(data_page)
         form.setRowWrapPolicy(QFormLayout.WrapLongRows)
@@ -910,8 +917,9 @@ class LocalizationWidget(QWidget):
                 return
             features = layer.features
             if filters.covariance != "all" and "covariance_valid" not in features:
-                layer.shown = np.zeros(len(layer.data), dtype=bool)
-                layer.features = features.assign(filter_pass=layer.shown)
+                mask = np.zeros(len(layer.data), dtype=bool)
+                self.display.set_point_mask(layer, mask)
+                layer.features = features.assign(filter_pass=mask)
                 self._clear_psf_analysis()
                 self.fit_filter_status.setText(
                     "Covariance diagnostics were not computed. Enable covariance and rerun GPU fits."
@@ -926,7 +934,7 @@ class LocalizationWidget(QWidget):
                 filters,
                 collapse_distance_zyx_um=layer.metadata.get("collapse_distance_zyx_um"),
             )
-            layer.shown = mask
+            self.display.set_point_mask(layer, mask)
             layer.features = features.assign(filter_pass=mask)
             layer.metadata = {
                 **layer.metadata,
@@ -1431,6 +1439,7 @@ class LocalizationWidget(QWidget):
             name: getattr(layer, name)
             for name in ("scale", "translate", "rotate", "shear", "affine", "axis_labels", "units")
         }
+        transforms["axis_labels"] = tuple(self.axes.text().strip().lower())
         if self._job_kind == "U-FISH":
             preview, detection = cast(tuple[Preview, tuple[np.ndarray, np.ndarray]], value)
             self._preview, self._detection = preview, detection
@@ -1533,7 +1542,7 @@ class LocalizationWidget(QWidget):
                 self.viewer.layers[other].visible = False
             if len(tracks):
                 span = int(tracks["frame"].max() - tracks["frame"].min() + 1)
-                self.viewer.add_tracks(
+                overlay = self.viewer.add_tracks(
                     np.column_stack((tracks["particle"].to_numpy(), points)),
                     name=name,
                     **transforms,
@@ -1547,6 +1556,7 @@ class LocalizationWidget(QWidget):
                         "source_layer": layer.name,
                     },
                 )
+                self.display.add_tracks(overlay)
             text = f"{tracks['particle'].nunique()} tracks, {len(tracks)} linked localizations."
             if skipped:
                 text += f" Skipped {skipped} nonfinite centers."
@@ -1608,7 +1618,7 @@ class LocalizationWidget(QWidget):
         if name in self.viewer.layers:
             self.viewer.layers.remove(name)
         kwargs = {"features": features} if len(features.columns) else {}
-        return self.viewer.add_points(
+        layer = self.viewer.add_points(
             data,
             name=name,
             size=5,
@@ -1620,6 +1630,8 @@ class LocalizationWidget(QWidget):
                 "configuration": config.model_dump() if config else {},
             },
         )
+        self.display.add_points(layer)
+        return layer
 
     @Slot(object)
     def _errored(self, error: Exception) -> None:
@@ -1893,6 +1905,7 @@ class LocalizationWidget(QWidget):
         self._revision += 1
         self.viewer.layers.events.inserted.disconnect(self._refresh_layers)
         self.viewer.layers.events.removed.disconnect(self._refresh_layers)
+        self.display.shutdown()
         if self._layer is not None:
             for name in _SOURCE_EVENTS:
                 getattr(self._layer.events, name).disconnect(self._source_changed)
