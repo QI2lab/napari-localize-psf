@@ -8,16 +8,18 @@ tilt calibration, Gaussian fitting and uncertainty calculations.
 
 ## Installation
 
-With your existing napari environment active, install the plugin from this repository:
+From this repository directory, install napari and the plugin:
 
 ```bash
-uv sync --locked --active --inexact
+uv sync
 ```
+
+This creates the project environment with napari and the required image readers.
 
 ## Usage
 
 ```bash
-napari
+uv run napari
 ```
 
 Open **Plugins → QI2lab Localization** in napari.
