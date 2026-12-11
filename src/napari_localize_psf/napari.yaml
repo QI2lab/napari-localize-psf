@@ -142,6 +142,11 @@ contributions:
     fits:
       title: Fits
       properties:
+        show_fit_windows:
+          title: Show XY fit windows around U-FISH centroids
+          type: boolean
+          default: true
+          description: Show XY fit windows around U-FISH centroids
         fit_roi_z:
           title: Fit ROI Z (µm)
           type: number

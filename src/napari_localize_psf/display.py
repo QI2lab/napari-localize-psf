@@ -107,6 +107,9 @@ class DisplayControls(QWidget):
         self._tracks: dict[Tracks, _TrackOverlay] = {}
         self._shapes: set[Shapes] = set()
         self._roi: Shapes | None = None
+        self._fit_windows: Shapes | None = None
+        self._fit_priors: Points | None = None
+        self._fit_rectangles = np.empty((0, 4, 2))
         self._closed = False
         form = QFormLayout(self)
         form.setRowWrapPolicy(QFormLayout.WrapLongRows)
@@ -155,6 +158,45 @@ class DisplayControls(QWidget):
         self._points[layer] = np.asarray(mask, dtype=bool).copy()
         self._apply_roi()
 
+    def set_fit_windows(self, priors: Points | None, rectangles: np.ndarray | None = None) -> None:
+        """Show XY outlines in source pixels, following the associated centroid mask.
+
+        ``rectangles`` has shape (N, 4, D), with one rectangle per prior in the
+        same pixel axes. Native Shapes retains the priors' complete transforms,
+        units and T/C/Z slicing. Passing None removes the owned display overlay.
+        """
+        if priors is None:
+            windows, self._fit_windows = self._fit_windows, None
+            self._fit_priors = None
+            self._fit_rectangles = np.empty((0, 4, 2))
+            if windows is not None and windows in self.viewer.layers:
+                self.viewer.layers.remove(windows)
+            return
+        assert rectangles is not None
+        self._fit_priors, self._fit_rectangles = priors, rectangles
+        if self._fit_windows is None or self._fit_windows not in self.viewer.layers:
+            active = self.viewer.layers.selection.active
+            self._fit_windows = self.viewer.add_shapes(
+                rectangles[priors.shown],
+                ndim=priors.ndim,
+                shape_type="rectangle",
+                name="U-FISH fit windows",
+                **{name: getattr(priors, name) for name in (*_TRANSFORM_EVENTS, "units")},
+                face_color="transparent",
+                edge_color="cyan",
+                edge_width=1,
+                metadata={"localization_output": True},
+            )
+            self.viewer.layers.selection.active = active
+        self._update_fit_windows()
+
+    def _update_fit_windows(self) -> None:
+        """Keep only windows whose centroid passes the current display ROI."""
+        if self._fit_windows is not None and self._fit_priors is not None:
+            self._fit_windows.data = self._fit_rectangles[self._fit_priors.shown]
+            self._fit_windows.editable = False
+            self._fit_windows.visible = self._fit_priors.visible
+
     def add_tracks(self, layer: Tracks) -> None:
         """Capture tracks sorted by particle/time; time coordinates are frame indices."""
         data = layer.data.copy()
@@ -176,6 +218,8 @@ class DisplayControls(QWidget):
         """Keep ROI selection stable and release removed overlay/event references."""
         if self._closed:
             return
+        if self._fit_priors is not None and self._fit_priors not in self.viewer.layers:
+            self.set_fit_windows(None)
         for registry in (self._points, self._tracks):
             for layer in list(registry):
                 if layer not in self.viewer.layers:
@@ -184,7 +228,11 @@ class DisplayControls(QWidget):
                     if isinstance(layer, Points):
                         layer.events.data.disconnect(self._apply_roi)
                     del registry[layer]
-        shapes = [layer for layer in self.viewer.layers if isinstance(layer, Shapes)]
+        shapes = [
+            layer
+            for layer in self.viewer.layers
+            if isinstance(layer, Shapes) and not layer.metadata.get("localization_output")
+        ]
         for layer in self._shapes - set(shapes):
             layer.events.name.disconnect(self._refresh_layers)
         for layer in set(shapes) - self._shapes:
@@ -263,6 +311,7 @@ class DisplayControls(QWidget):
                 error = str(exc)
                 mask = np.zeros(len(layer.data), dtype=bool)
             layer.shown = mask & base
+        self._update_fit_windows()
         for layer, saved in self._tracks.items():
             data, features = saved.data.copy(), saved.features
             if self._roi is not None:
@@ -311,6 +360,7 @@ class DisplayControls(QWidget):
         self._apply_roi()
         self.limit_tracks.setChecked(False)
         self._closed = True
+        self.set_fit_windows(None)
         self.viewer.layers.events.inserted.disconnect(self._refresh_layers)
         self.viewer.layers.events.removed.disconnect(self._refresh_layers)
         for layer in self._shapes:
