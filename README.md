@@ -58,6 +58,13 @@ must be loaded separately. To disable remembering parameters, open
    are preserved in JSON for the upstream batch runner.
 5. Load completed localizations in **Batch results** to overlay them on the image.
 
+After **Preview U-FISH priors**, cyan **U-FISH fit windows** show the XY fitting
+box around each centroid at its Z plane. Adjust **Fit ROI X/Y (µm)** in **Fits**
+to resize these boxes immediately. Outlines follow the actual fitting pixels,
+including odd-pixel sizing and clipping at preview edges. Toggle
+**Show XY fit windows around U-FISH centroids** to hide them; this choice is
+remembered between sessions. The Display ROI filter also applies to these boxes.
+
 Use **Tracking** to preview trajectories or track the full dataset. Saved results
 include tracks, step-size and MSD analyses as Parquet files, and a PDF plot report.
 Tune [adaptive search] with its stop distance and step factor; set the stop to
