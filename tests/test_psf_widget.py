@@ -6,8 +6,8 @@ import pytest
 from localize_psf.batch_fitting import fit_rois
 from localize_psf.fit_psf import gaussian3d_psf_model
 from localize_psf.localize import get_coords, prepare_rois
+from localize_psf.psf_analysis import analyze_psf
 from localize_psf.rois import get_centered_rois
-from localize_psf.workflow import analyze_psf
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from simulator import bead_image
 
@@ -20,8 +20,8 @@ def test_tilt_controls_preserve_calibration_in_json_and_reset_for_source_changes
     source = viewer.add_image(np.ones((9, 21, 23)), units="um")
     widget = LocalizationWidget(viewer)
     qtbot.addWidget(widget)
-    assert not widget.tilt.isChecked()
-    widget.tilt.setChecked(True)
+    assert widget.model.currentText() == "3D Gaussian"
+    widget.model.setCurrentText("Tilted 3D Gaussian")
     assert widget.current_config().psf_model == "tilted_gaussian"
     assert widget.current_config().psf_tilt_yz_rad is None
     config = widget.current_config().model_copy(update={"psf_tilt_yz_rad": -0.2})
@@ -31,8 +31,8 @@ def test_tilt_controls_preserve_calibration_in_json_and_reset_for_source_changes
     assert '"psf_tilt_yz_rad": -0.2' in widget.config_view.toPlainText()
     source.translate = (1, 2, 3)
     assert widget.current_config().psf_tilt_yz_rad is None
-    widget.model.setCurrentText("2d")
-    assert not widget.tilt.isEnabled() and not widget.tilt.isChecked()
+    widget.model.setCurrentText("Symmetric 2D Gaussian")
+    assert widget.model.currentData() == ("2d", "gaussian")
     assert widget.current_config().psf_model == "gaussian"
 
 
@@ -45,7 +45,7 @@ def test_psf_tab_is_optional_and_requires_completed_3d_fits(viewer, qtbot):
     assert tuple(box.value() for box in widget.psf_roi.values()) == (11, 21, 21)
     widget.run_psf_analysis()
     assert "3D fit preview" in widget.status.text()
-    widget.model.setCurrentText("2d")
+    widget.model.setCurrentText("Symmetric 2D Gaussian")
     widget.psf_roi["x"].setValue(15)
     assert not widget.psf_button.isEnabled()
     assert widget._psf_result is None and not widget.psf_plots.count()

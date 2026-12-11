@@ -4,15 +4,79 @@ import shutil
 
 import numpy as np
 import pytest
+from localize_psf.processing import fit_filter_mask, fit_spots, optical_parameters
 from napari.utils.transforms import Affine
 from qtpy.QtCore import Qt
 from simulator import bead_image, gaussian_image
 
 from napari_localize_psf.config import LocalizationConfig, PreviewSettings
 from napari_localize_psf.data import prepare_preview
-from napari_localize_psf.processing import fit_filter_mask, fit_spots, optical_parameters
 
 pytestmark = [pytest.mark.integration, pytest.mark.gpu]
+
+
+def test_asymmetric_2d_selector_keeps_priors_and_exports_matching_batch_model(viewer, qtbot):
+    import json
+
+    from localize_psf.fit_psf import gaussian3d_asymmetric_pixelated
+    from localize_psf.localize import get_coords
+    from localize_psf.workflow import localize_ufish_prior
+
+    from napari_localize_psf.widget import LocalizationWidget
+
+    spacing, origin = (0.2, 0.1, 0.1), (-2.0, 3.0, -4.0)
+    coordinates = get_coords((1, 41, 43), spacing, origin=origin)
+    center = np.asarray(origin) + np.array([0, 20.2, 21.4]) * spacing
+    image = (
+        gaussian3d_asymmetric_pixelated()
+        .model(coordinates, [10000, *center[::-1], 0.14, 0.24, 1, 5])
+        .astype(np.float32)
+    )
+    viewer.add_image(image, scale=spacing, translate=origin, units="um", axis_labels=tuple("zyx"))
+    widget = LocalizationWidget(viewer)
+    qtbot.addWidget(widget)
+    widget.model.setCurrentText("Symmetric 2D Gaussian")
+    widget.weights.setCurrentText("finetune_models/v1.0.1-suntag_model.onnx")
+    widget.median_filter.setChecked(False)
+    widget.solver["max_number_iterations"].setValue(500)
+    widget.run_detection()
+    qtbot.waitUntil(lambda: not widget._busy, timeout=60000)
+    assert widget._detection is not None and len(widget._detection[0]), widget.status.text()
+    detection, preview = widget._detection, widget._preview
+    widget.run_fitting()
+    qtbot.waitUntil(lambda: not widget._busy, timeout=60000)
+    assert widget._fit_layer is not None, widget.status.text()
+    assert len(widget._fit_layer.metadata["parameter_names"]) == 7
+
+    widget.model.setCurrentText("Asymmetric 2D Gaussian")
+    assert widget._detection is detection and widget._preview is preview
+    assert widget._fit_layer is None
+    widget.run_fitting()
+    qtbot.waitUntil(lambda: not widget._busy, timeout=60000)
+    layer = widget._fit_layer
+    assert layer is not None, widget.status.text()
+    names = layer.metadata["parameter_names"]
+    assert len(names) == 8 and {"sx", "sy"} <= set(names)
+    assert layer.metadata["configuration"]["psf_model"] == "asymmetric_gaussian"
+    parameters = layer.features[list(names)].to_numpy()
+    nearest = np.argmin(np.linalg.norm(parameters[:, (3, 2, 1)] - center, axis=1))
+    assert layer.features.success.iloc[nearest]
+    np.testing.assert_allclose(parameters[nearest, 4:6], [0.14, 0.24], atol=0.003)
+    widget.amplitude_min.setText("100")
+    widget.amplitude_min.editingFinished.emit()
+    assert layer.shown[nearest]
+
+    widget._show_json()
+    exported = LocalizationConfig.model_validate_json(widget.config_view.toPlainText())
+    assert exported.fit_model == "2d" and exported.psf_model == "asymmetric_gaussian"
+    assert exported.ufish_weights.endswith(".onnx")
+    assert (
+        json.loads(widget.config_view.toPlainText())["fit_parameters"]
+        == (exported.model_dump(mode="json")["fit_parameters"])
+    )
+    batch = localize_ufish_prior(image, exported)
+    assert tuple(batch["parameter_names"]) == tuple(names)
+    np.testing.assert_allclose(batch["fit_params"], parameters, rtol=0.001, atol=0.003)
 
 
 def test_tilt_calibration_is_automatic_and_exported_with_native_fit_features(viewer, qtbot):
@@ -32,7 +96,7 @@ def test_tilt_calibration_is_automatic_and_exported_with_native_fit_features(vie
     qtbot.waitUntil(lambda: not widget._busy, timeout=60000)
     assert widget._detection is not None, widget.status.text()
     priors = widget._detection
-    widget.tilt.setChecked(True)
+    widget.model.setCurrentText("Tilted 3D Gaussian")
     assert widget._detection is priors
     widget.run_fitting()
     qtbot.waitUntil(lambda: not widget._busy, timeout=60000)
@@ -164,7 +228,7 @@ def test_async_dock_detection_fitting_and_overlay_alignment(viewer, qtbot, tmp_p
     widget = LocalizationWidget(viewer)
     qtbot.addWidget(widget)
     if geometry == "xy":
-        assert widget.model.currentText() == "2d"
+        assert widget.model.currentText() == "Symmetric 2D Gaussian"
     widget.apply_config(config)
     assert widget.median_filter.isChecked()
     widget.run_detection()

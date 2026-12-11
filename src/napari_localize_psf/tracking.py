@@ -392,7 +392,7 @@ def link_localizations(
     """
     import pyarrow.parquet as pq
     import trackpy as tp
-    from localize_psf.workflow import to_trackpy_dataframe
+    from localize_psf.localization_io import to_trackpy_dataframe
 
     from .config import LocalizationConfig
 
