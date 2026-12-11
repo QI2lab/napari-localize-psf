@@ -1098,7 +1098,7 @@ wheels = [
 [[package]]
 name = "localize-psf"
 version = "0.3.2"
-source = { git = "https://github.com/QI2lab/localize-psf.git?rev=a6f4a64ba6ff3791913f315a98d3caf91bc09934#a6f4a64ba6ff3791913f315a98d3caf91bc09934" }
+source = { git = "https://github.com/QI2lab/localize-psf.git?rev=16d556abc6adaee3e8fbad7ba34c56dff343c25c#16d556abc6adaee3e8fbad7ba34c56dff343c25c" }
 dependencies = [
     { name = "joblib" },
     { name = "matplotlib" },
@@ -1522,7 +1522,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "localize-psf", extras = ["gpu", "example"], git = "https://github.com/QI2lab/localize-psf.git?rev=a6f4a64ba6ff3791913f315a98d3caf91bc09934" },
+    { name = "localize-psf", extras = ["gpu", "example"], git = "https://github.com/QI2lab/localize-psf.git?rev=16d556abc6adaee3e8fbad7ba34c56dff343c25c" },
     { name = "matplotlib", specifier = ">=3.9" },
     { name = "numpy", specifier = ">=2" },
     { name = "ome-zarr", specifier = ">=0.20.1" },
@@ -1542,7 +1542,7 @@ app = [
 ]
 dev = [{ name = "ruff", specifier = ">=0.16" }]
 test = [
-    { name = "localize-psf", git = "https://github.com/QI2lab/localize-psf.git?rev=a6f4a64ba6ff3791913f315a98d3caf91bc09934" },
+    { name = "localize-psf", git = "https://github.com/QI2lab/localize-psf.git?rev=16d556abc6adaee3e8fbad7ba34c56dff343c25c" },
     { name = "napari", extras = ["pyqt6"], specifier = ">=0.10.0" },
     { name = "napari-ome-zarr", specifier = ">=0.11.0" },
     { name = "napari-tiff", specifier = ">=0.1.6" },

@@ -13,6 +13,13 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pandas as pd
+from localize_psf.processing import (
+    Detector,
+    FitResults,
+    fit_filter_mask,
+    fit_spots,
+    optical_parameters,
+)
 from napari.layers import Image
 from napari.qt.threading import create_worker
 from napari.utils.notifications import show_error
@@ -58,7 +65,6 @@ from .data import (
     prepare_preview,
     source_coordinates,
 )
-from .processing import Detector, FitResults, fit_filter_mask, fit_spots, optical_parameters
 from .runtime import package_versions
 
 if TYPE_CHECKING:
@@ -993,7 +999,7 @@ class LocalizationWidget(QWidget):
         self._clear_psf_analysis()
 
         def compute() -> PSFAnalysis:
-            from localize_psf.workflow import analyze_psf
+            from localize_psf.psf_analysis import analyze_psf
 
             return analyze_psf(
                 preview[0], fits, config, roi_size_zyx_px=size, origin_zyx_um=preview[1]
@@ -1005,7 +1011,7 @@ class LocalizationWidget(QWidget):
     def _show_psf_analysis(self, result: PSFAnalysis) -> None:
         """Embed PSF slices in relative µm and upstream field plots on the GUI thread."""
         import matplotlib.pyplot as plt
-        from localize_psf.workflow import plot_calibration
+        from localize_psf.localization_io import plot_calibration
         from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
         from matplotlib.figure import Figure
 
@@ -1251,7 +1257,7 @@ class LocalizationWidget(QWidget):
             return
 
         def compute() -> BatchOverlay:
-            from localize_psf.workflow import read_localizations
+            from localize_psf.localization_io import read_localizations
 
             features, metadata = read_localizations(path, timepoint=timepoint, channel=channel)
             saved_uri = metadata.get("input_uri", "")
@@ -1849,7 +1855,7 @@ class LocalizationWidget(QWidget):
             input_uri = config.input_uri
             container = self._layer.metadata.get("napari_localize_psf", {}).get("container_uri")
             if container and container != input_uri:
-                from localize_psf.workflow import ome_zarr_image_paths
+                from localize_psf.localization_io import ome_zarr_image_paths
 
                 if ome_zarr_image_paths(container) == [input_uri]:
                     input_uri = container

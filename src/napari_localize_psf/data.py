@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-from localize_psf.processing import prepare_volume
 from napari.layers import Image
 from napari.utils.transforms import Affine
 from numpy.typing import NDArray
@@ -67,7 +66,7 @@ def open_images(viewer: Viewer, path: str) -> list[Image]:
     plugin = "napari-tiff" if path.lower().endswith((".tif", ".tiff")) else "napari-ome-zarr"
     paths = [path]
     if plugin == "napari-ome-zarr":
-        from localize_psf.workflow import ome_zarr_image_paths
+        from localize_psf.localization_io import ome_zarr_image_paths
 
         paths = ome_zarr_image_paths(path)
     images = []
@@ -87,7 +86,7 @@ def prepare_image_layers(images: list[Image], path: str) -> None:
     """
     prepared: list[tuple[str, list[Image], Affine | None]] = [(path, images, None)]
     if images and images[0].source.reader_plugin == "napari-ome-zarr":
-        from localize_psf.workflow import ome_zarr_image_paths
+        from localize_psf.localization_io import ome_zarr_image_paths
         from napari_ome_zarr.utils import count_layers_in_image
         from ome_zarr import OMEZarrMultiscale
         from zarr import open_group
@@ -207,5 +206,7 @@ def prepare_preview(layer: Image, config: LocalizationConfig) -> Preview:
     data = layer.data[0] if layer.multiscale else layer.data
     if layer.rgb or len(settings.axes) != data.ndim:
         raise ValueError("Select a scalar image with an explicit, matching axis order")
+    from localize_psf.localization_io import prepare_volume
+
     image, origin = prepare_volume(data, config)
     return image, origin, config

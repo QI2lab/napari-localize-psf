@@ -38,7 +38,7 @@ def test_cold_import_and_unused_detector_cleanup_do_not_load_cuda_packages():
             """
 import sys
 from napari_localize_psf.widget import LocalizationWidget
-from napari_localize_psf.processing import Detector
+from localize_psf.processing import Detector
 from napari_localize_psf.runtime import package_versions
 Detector().release()
 assert package_versions()['napari-localize-psf']

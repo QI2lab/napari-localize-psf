@@ -4,13 +4,13 @@ import shutil
 
 import numpy as np
 import pytest
+from localize_psf.processing import fit_filter_mask, fit_spots, optical_parameters
 from napari.utils.transforms import Affine
 from qtpy.QtCore import Qt
 from simulator import bead_image, gaussian_image
 
 from napari_localize_psf.config import LocalizationConfig, PreviewSettings
 from napari_localize_psf.data import prepare_preview
-from napari_localize_psf.processing import fit_filter_mask, fit_spots, optical_parameters
 
 pytestmark = [pytest.mark.integration, pytest.mark.gpu]
 
@@ -76,9 +76,7 @@ def test_asymmetric_2d_selector_keeps_priors_and_exports_matching_batch_model(vi
     )
     batch = localize_ufish_prior(image, exported)
     assert tuple(batch["parameter_names"]) == tuple(names)
-    np.testing.assert_allclose(
-        batch["fit_results"]["fit_params"], parameters, rtol=0.001, atol=0.003
-    )
+    np.testing.assert_allclose(batch["fit_params"], parameters, rtol=0.001, atol=0.003)
 
 
 def test_tilt_calibration_is_automatic_and_exported_with_native_fit_features(viewer, qtbot):

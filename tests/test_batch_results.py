@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 from localize_psf.batch_fitting import fit_rois
 from localize_psf.fit_psf import gaussian3d_psf_model
+from localize_psf.localization_io import read_localizations, save_localizations
 from localize_psf.localize import get_coords, prepare_rois
 from localize_psf.rois import get_centered_rois, get_roi_size
-from localize_psf.workflow import read_localizations, save_localizations
 from napari.layers import Points
 from napari.utils.transforms import Affine
 from simulator import gaussian_image

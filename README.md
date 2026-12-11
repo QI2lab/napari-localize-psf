@@ -2,6 +2,10 @@
 
 A [napari] plugin for tuning spot detection and Gaussian localization with [localize-psf].
 
+The plugin selects image data, collects `LocalizationConfig` parameters and
+displays returned results. It calls `localize_psf` for U-FISH, model selection,
+tilt calibration, Gaussian fitting and uncertainty calculations.
+
 ## Installation
 
 With your existing napari environment active, install the plugin from this repository:

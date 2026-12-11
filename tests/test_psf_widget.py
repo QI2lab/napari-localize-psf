@@ -6,8 +6,8 @@ import pytest
 from localize_psf.batch_fitting import fit_rois
 from localize_psf.fit_psf import gaussian3d_psf_model
 from localize_psf.localize import get_coords, prepare_rois
+from localize_psf.psf_analysis import analyze_psf
 from localize_psf.rois import get_centered_rois
-from localize_psf.workflow import analyze_psf
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from simulator import bead_image
 
