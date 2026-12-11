@@ -8,16 +8,19 @@
 - Full tracking may run Trackpy on CPU and save tracks and motion analyses as
   Parquet, PDF plots, and tracking metadata as JSON. Reuse upstream scientific algorithms.
 - Resolve only Linux x86-64 and Windows x64, using the same declared GPU stack.
-- Use uv and the locked localize-psf GPU and example dependencies.
+- Use uv and the locked localize-psf GPU and example dependencies sourced from upstream main.
 - Installation and backend selection must be automatic: use CUDA acceleration
   when available and CPU otherwise. Keep backend setup and selection out of
   user-facing instructions and controls.
 - Follow upstream's Python minimum (currently >=3.12) without a plugin-specific
-  minor-version ceiling or interpreter pin. User installation targets an existing
-  active napari environment. Keep development and test dependencies in the root
-  pyproject's dependency groups rather than a separate environment project.
+  minor-version ceiling or interpreter pin. User installation is just `uv sync`
+  from this repository, creating a complete project environment with napari and
+  reader plugins. An existing napari environment is not required. Keep development
+  and test dependencies in the root pyproject's dependency groups rather than a
+  separate environment project.
 - Keep napari, Qt/QtPy, npe2, and reader plugins out of the plugin's runtime
-  dependencies. The test dependency group may include them. Preserve the bundled
+  dependencies. Include the host and readers in the default app dependency group;
+  the test dependency group may also include them. Preserve the bundled
   `napari.yaml` and `napari.manifest` entry point. Do not publish to PyPI.
 - CUDA toolkits and runtime libraries must come from the installed uv environment;
   the NVIDIA driver is the host prerequisite. Never fall back to system CUDA.

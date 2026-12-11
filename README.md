@@ -8,16 +8,18 @@ tilt calibration, Gaussian fitting and uncertainty calculations.
 
 ## Installation
 
-With your existing napari environment active, install the plugin from this repository:
+From this repository directory, install napari and the plugin:
 
 ```bash
-uv sync --locked --active --inexact
+uv sync
 ```
+
+This creates the project environment with napari and the required image readers.
 
 ## Usage
 
 ```bash
-napari
+uv run napari
 ```
 
 Open **Plugins → QI2lab Localization** in napari.
@@ -49,6 +51,17 @@ Use **Tracking** to preview trajectories or track the full dataset. Saved result
 include tracks, step-size and MSD analyses as Parquet files, and a PDF plot report.
 Tune [adaptive search] with its stop distance and step factor; set the stop to
 **Off** to disable it.
+
+Use **Display** to limit trajectories to **± frames** around napari's current
+timepoint. Turn the limit off to see their full duration. To restrict localization
+points and tracks spatially, select **Draw ROI**, then draw a rectangle, ellipse
+or polygon with napari's Shapes tools in a 2D spatial view. You can also select an
+existing Shapes layer. Closed shapes in that layer are combined; the ROI extends
+through every timepoint, channel and depth outside its plane. Edit the shapes to
+update the overlays, or select **No ROI filter** to restore them. Track fragments
+split at excluded detections and ROI boundaries; original particle identifiers
+remain in their features. These display controls do not alter saved results or
+tracking analyses.
 
 Optionally use **PSF / field** after a 3D fit preview to average accepted PSFs and
 plot focus tilt and field curvature.
