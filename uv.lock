@@ -1064,6 +1064,28 @@ wheels = [
 ]
 
 [[package]]
+name = "laptrack"
+version = "0.17.1"
+source = { git = "https://github.com/yfukai/laptrack.git?rev=f515e0dd3918d66267c905039648e99ba17725db#f515e0dd3918d66267c905039648e99ba17725db" }
+dependencies = [
+    { name = "click" },
+    { name = "networkx" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "pooch" },
+    { name = "pydantic" },
+    { name = "scikit-image" },
+    { name = "scikit-learn" },
+    { name = "scipy" },
+    { name = "typing-extensions" },
+]
+
+[package.optional-dependencies]
+joblib = [
+    { name = "joblib" },
+]
+
+[[package]]
 name = "lazy-loader"
 version = "0.6"
 source = { registry = "https://pypi.org/simple" }
@@ -1482,6 +1504,7 @@ name = "napari-localize-psf"
 version = "0.3.2"
 source = { editable = "." }
 dependencies = [
+    { name = "laptrack", extra = ["joblib"], marker = "python_full_version < '3.15'" },
     { name = "localize-psf", extra = ["example", "gpu"] },
     { name = "matplotlib" },
     { name = "numpy" },
@@ -1503,6 +1526,7 @@ dev = [
     { name = "ruff" },
 ]
 test = [
+    { name = "laptrack", extra = ["joblib"], marker = "python_full_version < '3.15'" },
     { name = "localize-psf" },
     { name = "napari", extra = ["pyqt6"] },
     { name = "napari-ome-zarr" },
@@ -1521,6 +1545,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "laptrack", extras = ["joblib"], marker = "python_full_version < '3.15'", git = "https://github.com/yfukai/laptrack.git?rev=f515e0dd3918d66267c905039648e99ba17725db" },
     { name = "localize-psf", extras = ["gpu", "example"], git = "https://github.com/QI2lab/localize-psf.git?branch=main" },
     { name = "matplotlib", specifier = ">=3.9" },
     { name = "numpy", specifier = ">=2" },
@@ -1541,6 +1566,7 @@ app = [
 ]
 dev = [{ name = "ruff", specifier = ">=0.16" }]
 test = [
+    { name = "laptrack", extras = ["joblib"], marker = "python_full_version < '3.15'", git = "https://github.com/yfukai/laptrack.git?rev=f515e0dd3918d66267c905039648e99ba17725db" },
     { name = "localize-psf", git = "https://github.com/QI2lab/localize-psf.git?branch=main" },
     { name = "napari", extras = ["pyqt6"], specifier = ">=0.10.0" },
     { name = "napari-ome-zarr", specifier = ">=0.11.0" },

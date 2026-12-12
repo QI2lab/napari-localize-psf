@@ -25,7 +25,7 @@ from napari.qt.threading import create_worker
 from napari.utils.notifications import show_error
 from napari.utils.transforms import Affine
 from qtpy.QtCore import QEvent, QSignalBlocker, Signal, Slot
-from qtpy.QtGui import QCloseEvent
+from qtpy.QtGui import QCloseEvent, QStandardItemModel
 from qtpy.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -541,6 +541,11 @@ class LocalizationWidget(QWidget):
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         tracking_layout.addLayout(form)
+        self.tracking_package = QComboBox()
+        self.tracking_package.addItems(["Trackpy", "LapTrack"])
+        if sys.version_info >= (3, 15):
+            cast(QStandardItemModel, self.tracking_package.model()).item(1).setEnabled(False)
+        form.addRow("Tracking package", self.tracking_package)
         self.tracking_path = QLineEdit()
         self.tracking_path.setPlaceholderText("Batch output directory or localizations.parquet")
         self.results_path.textChanged.connect(self.tracking_path.setText)
@@ -555,6 +560,7 @@ class LocalizationWidget(QWidget):
         self.tracking_tabs.addTab(tune_page, "Tune")
         self.tracking_tabs.addTab(run_page, "Run / results")
         form = QFormLayout(tune_page)
+        self._tracking_tune_form = form
         form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         self.tracking_frames: dict[str, QSpinBox] = {}
         for key, label, value in (("first", "First frame", 0), ("last", "Last frame", 49)):
@@ -624,6 +630,31 @@ class LocalizationWidget(QWidget):
             lambda value: self.tracking_adaptive_step.setEnabled(value > 0)
         )
         form.addRow("Adaptive step factor", self.tracking_adaptive_step)
+        self.tracking_max_distance = QDoubleSpinBox()
+        self.tracking_max_distance.setDecimals(6)
+        self.tracking_max_distance.setRange(0.000001, 1_000_000)
+        self.tracking_max_distance.setValue(1.0)
+        self.tracking_max_distance.setToolTip(
+            "Radial distance in physical XY or ZYX, used for both linking and gap closing. "
+            "LapTrack uses its squared value as both cost cutoffs, regardless of gap length."
+        )
+        form.addRow("Maximum distance (µm)", self.tracking_max_distance)
+        self.tracking_gap_frames = QSpinBox()
+        self.tracking_gap_frames.setRange(0, 1_000_000)
+        self.tracking_gap_frames.setValue(1)
+        self.tracking_gap_frames.setToolTip(
+            "One missing frame allows linking frame 10 to frame 12. "
+            "Zero disables gap closing. Splitting and merging are disabled."
+        )
+        form.addRow("Allowed missing frames", self.tracking_gap_frames)
+        self.tracking_workers = QSpinBox()
+        self.tracking_workers.setRange(1, 1_000_000)
+        self.tracking_workers.setValue(1)
+        self.tracking_workers.setToolTip(
+            "One worker runs serially. More than one uses Joblib processes. "
+            "Additional workers increase memory use; channels run one at a time."
+        )
+        form.addRow("Workers", self.tracking_workers)
         self.tracking_converged = QCheckBox("Use converged localizations only")
         self.tracking_converged.setChecked(True)
         form.addRow(self.tracking_converged)
@@ -633,14 +664,11 @@ class LocalizationWidget(QWidget):
         self.tracking_all_channels.toggled.connect(self.tracking_channel.setDisabled)
         form.addRow(self.tracking_all_channels)
         form.addRow("Source channel", self.tracking_channel)
-        note = QLabel(
-            "Tune on an inclusive frame range. Displacements use physical µm and "
-            "Trackpy's ellipsoidal search range. Empty frames count toward memory. "
-            "Diffusion uses the standard linker without velocity prediction. "
-            "Select a time-series channel image in Data (time first, then spatial axes)."
-        )
-        note.setWordWrap(True)
-        form.addRow(note)
+        self.tracking_note = QLabel()
+        self.tracking_note.setWordWrap(True)
+        form.addRow(self.tracking_note)
+        self.tracking_package.currentTextChanged.connect(self._update_tracking_package)
+        self._update_tracking_package()
         self.tracking_preview_button = QPushButton("Preview tracks on selected frames")
         self.tracking_preview_button.clicked.connect(partial(self.run_tracking, "preview"))
         form.addRow(self.tracking_preview_button)
@@ -1333,8 +1361,36 @@ class LocalizationWidget(QWidget):
 
         self._start(compute, "Batch results")
 
+    def _update_tracking_package(self) -> None:
+        """Show package-specific controls while retaining both packages' UI values."""
+        laptrack = self.tracking_package.currentText() == "LapTrack"
+        for control in (
+            *self.tracking_ranges.values(),
+            self.tracking_memory,
+            self.tracking_adaptive_stop,
+            self.tracking_adaptive_step,
+        ):
+            self._tracking_tune_form.setRowVisible(control, not laptrack)
+        for control in (
+            self.tracking_max_distance,
+            self.tracking_gap_frames,
+            self.tracking_workers,
+        ):
+            self._tracking_tune_form.setRowVisible(control, laptrack)
+        self.tracking_note.setText(
+            "Tune on an inclusive frame range. Displacements use physical µm. "
+            + (
+                "LapTrack uses a radial distance for linking and gap closing, with splitting "
+                "and merging disabled. Cancellation waits for the current channel to finish. "
+                if laptrack
+                else "Trackpy uses ellipsoidal search ranges and the standard linker without "
+                "velocity prediction. Empty frames count toward memory. "
+            )
+            + "Select a time-series channel image in Data (time first, then spatial axes)."
+        )
+
     def run_tracking(self, scope: str = "preview") -> None:
-        """Tune or execute Trackpy on saved fits; publish only on the GUI thread.
+        """Tune or execute the selected tracker; publish only on the GUI thread.
 
         Preview uses inclusive frame limits and never saves. Full execution uses
         all source frames and saves the current tuning settings and linked rows.
@@ -1361,6 +1417,7 @@ class LocalizationWidget(QWidget):
                 "input_uri", layer.source.path or ""
             )
             settings = dict(
+                tracker=self.tracking_package.currentText().lower(),
                 search_range_um=tuple(self.tracking_ranges[axis].value() for axis in "zyx"),
                 memory=self.tracking_memory.value(),
                 min_length=self.tracking_min_length.value(),
@@ -1373,6 +1430,9 @@ class LocalizationWidget(QWidget):
                 converged_only=self.tracking_converged.isChecked(),
                 adaptive_stop_um=self.tracking_adaptive_stop.value() or None,
                 adaptive_step=self.tracking_adaptive_step.value(),
+                max_distance_um=self.tracking_max_distance.value(),
+                gap_closing_missing_frames=self.tracking_gap_frames.value(),
+                workers=self.tracking_workers.value(),
                 input_uri=source_uri,
                 save=scope == "full",
                 frame_interval_s=self.tracking_frame_interval.value() or None,
@@ -1389,11 +1449,13 @@ class LocalizationWidget(QWidget):
 
                 tracks = pd.read_parquet(path.with_name("tracks.parquet"))
                 metadata = json.loads(path.with_name("tracking.json").read_text(encoding="utf-8"))
-                if metadata.get("tracking", {}).get("schema_version") != 1:
+                if metadata.get("tracking", {}).get("schema_version") not in {1, 2}:
                     raise ValueError("Unsupported tracking settings version")
+                if metadata["tracking"].get("tracker", "trackpy") not in {"trackpy", "laptrack"}:
+                    raise ValueError("Unsupported tracking package in saved results")
                 if not {"particle", "frame", "channel", "z", "y", "x"} <= set(tracks.columns):
                     raise ValueError(
-                        "Select a saved Trackpy result with particle, frame and positions"
+                        "Select a saved tracking result with particle, frame and positions"
                     )
                 saved_uri = metadata.get("input_uri", "")
                 if (
@@ -1558,16 +1620,25 @@ class LocalizationWidget(QWidget):
             tracks, metadata, path, axes, skipped = cast(BatchOverlay, value)
             if self._job_kind == "Tracking saved":
                 settings = metadata["tracking"]
-                for axis, distance in zip("zyx", settings["search_range_zyx_um"], strict=True):
-                    self.tracking_ranges[axis].setValue(distance)
+                tracker = settings.get("tracker", "trackpy")
+                self.tracking_package.setCurrentText(
+                    "LapTrack" if tracker == "laptrack" else "Trackpy"
+                )
+                if tracker == "trackpy":
+                    for axis, distance in zip("zyx", settings["search_range_zyx_um"], strict=True):
+                        self.tracking_ranges[axis].setValue(distance)
+                    self.tracking_memory.setValue(settings["memory"])
+                    self.tracking_adaptive_stop.setValue(settings["adaptive_stop_um"] or 0)
+                    self.tracking_adaptive_step.setValue(settings.get("adaptive_step", 0.95))
+                else:
+                    self.tracking_max_distance.setValue(settings["max_distance_um"])
+                    self.tracking_gap_frames.setValue(settings["gap_closing_missing_frames"])
+                    self.tracking_workers.setValue(settings["workers"])
                 self.tracking_dimensions.setCurrentText(settings["dimensions"])
-                self.tracking_memory.setValue(settings["memory"])
                 self.tracking_min_length.setValue(settings["min_length"])
                 self.tracking_converged.setChecked(settings["converged_only"])
                 if "frame_interval_s" in settings:
                     self.tracking_frame_interval.setValue(settings["frame_interval_s"] or 0)
-                self.tracking_adaptive_stop.setValue(settings["adaptive_stop_um"] or 0)
-                self.tracking_adaptive_step.setValue(settings.get("adaptive_step", 0.95))
                 self.tracking_all_channels.setChecked(settings["channel"] is None)
                 if settings["channel"] is not None:
                     self.tracking_channel.setValue(settings["channel"])
