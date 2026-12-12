@@ -5,7 +5,7 @@
   adapters to upstream tracking and motion-analysis packages.
 - Localization settings export only JSON with a copyable batch command; never
   write shell scripts, launch batch processing, or own batch subprocesses.
-- Full tracking may run Trackpy on CPU and save tracks and motion analyses as
+- Full tracking may run Trackpy or LapTrack on CPU and save tracks and motion analyses as
   Parquet, PDF plots, and tracking metadata as JSON. Reuse upstream scientific algorithms.
 - Resolve only Linux x86-64 and Windows x64, using the same declared GPU stack.
 - Use uv and the locked localize-psf GPU and example dependencies sourced from upstream main.
