@@ -61,6 +61,7 @@ _GROUPS = {
         "results_channel",
     ),
     "tracking": (
+        "tracking_package",
         "tracking_path",
         "tracking_frames",
         "tracking_dimensions",
@@ -70,6 +71,9 @@ _GROUPS = {
         "tracking_min_length",
         "tracking_adaptive_stop",
         "tracking_adaptive_step",
+        "tracking_max_distance",
+        "tracking_gap_frames",
+        "tracking_workers",
         "tracking_converged",
         "tracking_all_channels",
         "tracking_channel",

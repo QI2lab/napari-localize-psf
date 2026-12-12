@@ -91,3 +91,60 @@ def localizations(tmp_path):
     path = tmp_path / "localizations.parquet"
     pq.write_table(table, path, row_group_size=3)
     return path, config
+
+
+@pytest.fixture
+def localization_memberships():
+    """Known channel/candidate sequences for the three simulated input particles.
+
+    Candidate IDs 0–3 are the channel-zero particle missing frame two; IDs 4–8
+    and 9–13 are uninterrupted particles in channels zero and one. Without
+    memory/gap closing, the first trajectory must split into two fragments.
+    The tuples are sorted independently of the tracker's output particle IDs.
+    """
+    continuous = ((0, (4, 5, 6, 7, 8)), (1, (9, 10, 11, 12, 13)))
+    return {
+        0: ((0, (0, 1)), (0, (2, 3)), *continuous),
+        1: ((0, (0, 1, 2, 3)), *continuous),
+    }
+
+
+@pytest.fixture
+def nearby_localizations(localizations):
+    """Two labeled particles in µm, with a blink and competing close detections.
+
+    A is absent at frames one and two. B approaches A's last observed position,
+    then remains nearby when A reappears. At frame two, B is 0.1 µm from A's
+    remembered position and 0.3 µm from its own previous observation. At frame
+    three, A and B are only 0.1 µm apart. The 0.5 µm linking radius admits both
+    associations, with no exact distance ties. Labels define the input truth
+    before either tracking package runs.
+    """
+    import numpy as np
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    path, _ = localizations
+    rows = [
+        (0, "A", 0.00),
+        (0, "B", 0.60),
+        (1, "B", 0.40),
+        (2, "B", 0.10),
+        (3, "A", 0.02),
+        (3, "B", 0.12),
+    ]
+    truth = tuple(
+        (0, tuple(index for index, (_, label, _) in enumerate(rows) if label == particle))
+        for particle in ("A", "B")
+    )
+    table = pa.table(
+        {
+            "candidate_ids": np.arange(len(rows)),
+            "candidate_timepoints": [frame for frame, _, _ in rows],
+            "candidate_channels": np.zeros(len(rows), dtype=int),
+            "fit_params": [[500, x, 4.0, -0.4, 0.15, 0.3, 5] for _, _, x in rows],
+            "success": np.ones(len(rows), dtype=bool),
+        }
+    ).replace_schema_metadata(pq.read_schema(path).metadata)
+    pq.write_table(table, path)
+    return path, truth

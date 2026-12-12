@@ -67,8 +67,15 @@ remembered between sessions. The Display ROI filter also applies to these boxes.
 
 Use **Tracking** to preview trajectories or track the full dataset. Saved results
 include tracks, step-size and MSD analyses as Parquet files, and a PDF plot report.
-Tune [adaptive search] with its stop distance and step factor; set the stop to
-**Off** to disable it.
+Choose **Trackpy** (the default) or **LapTrack** at the top of the tab. For Trackpy,
+tune [adaptive search] with its stop distance and step factor; set the stop to
+**Off** to disable it. LapTrack uses one **Maximum distance (µm)** for both linking
+and gap closing, with splitting and merging disabled. **Allowed missing frames**
+counts absent detections: one allows linking frame 10 to frame 12; zero disables
+gap closing. **Workers** set to **1** runs serially; larger values use Joblib CPU
+processes and can increase memory use. Cancellation waits for the current LapTrack
+channel to finish. Both packages use the same output formats and motion analyses;
+a full run replaces the previous saved tracking results beside the localizations.
 
 Use **Display** to limit trajectories to **± frames** around napari's current
 timepoint. Turn the limit off to see their full duration. To restrict localization

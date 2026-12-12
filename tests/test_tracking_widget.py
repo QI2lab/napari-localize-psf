@@ -1,6 +1,7 @@
 """Real Qt tracking previews, saved full runs, native overlays, and settings reloads."""
 
 import json
+import sys
 
 import numpy as np
 import pytest
@@ -100,11 +101,15 @@ def test_widget_tunes_executes_saves_and_reloads_tracks(viewer, qtbot, localizat
     assert widget.tracking_adaptive_step.value() == 0.99
     assert widget.tracking_adaptive_step.isEnabled()
     # Older tracking.json files did not record Trackpy's implicit step factor.
+    saved["tracking"]["schema_version"] = 1
+    del saved["tracking"]["tracker"]
+    del saved["tracking"]["tracker_version"]
     del saved["tracking"]["adaptive_step"]
     path.with_name("tracking.json").write_text(json.dumps(saved), encoding="utf-8")
     widget.tracking_load_button.click()
     qtbot.waitUntil(lambda: not widget._busy, timeout=10000)
     assert widget.tracking_adaptive_step.value() == 0.95
+    assert widget.tracking_package.currentText() == "Trackpy"
     before = path.with_name("tracks.parquet").read_bytes()
     widget.tracking_min_length.setValue(100)
     widget.tracking_preview_button.click()
@@ -130,3 +135,74 @@ def test_widget_rejects_unsupported_source_and_bad_frame_range(viewer, qtbot, lo
     widget.run_tracking("preview")
     assert "time-first channel image" in widget.tracking_preview_status.text()
     assert not widget._busy
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 15), reason="LapTrack supports Python below 3.15")
+@pytest.mark.parametrize("workers", [1, 2])
+def test_widget_switches_packages_runs_laptrack_and_restores_workers(
+    viewer, qtbot, localizations, workers
+):
+    path, config = localizations
+    source = viewer.add_image(
+        np.zeros((5, 12, 30, 40), dtype=np.uint8),
+        name="counts",
+        axis_labels=("t", "z", "y", "x"),
+        scale=(0.02, *config.voxel_size_zyx_um),
+        translate=(0, *config.origin_zyx_um),
+        units=("s", "um", "um", "um"),
+        metadata={"napari_localize_psf": {"input_uri": config.input_uri, "source_channel": 0}},
+    )
+    widget = LocalizationWidget(viewer)
+    qtbot.addWidget(widget)
+    assert widget.tracking_package.currentText() == "Trackpy"
+    assert widget.tracking_workers.isHidden()
+    assert widget.tracking_workers.minimum() == widget.tracking_workers.value() == 1
+    widget.tracking_ranges["y"].setValue(0.45)
+    widget.tracking_memory.setValue(7)
+    widget.tracking_adaptive_stop.setValue(2)
+    widget.tracking_package.setCurrentText("LapTrack")
+    assert widget.tracking_memory.isHidden()
+    assert widget.tracking_adaptive_stop.isHidden()
+    assert all(control.isHidden() for control in widget.tracking_ranges.values())
+    assert not widget.tracking_workers.isHidden()
+    widget.tracking_workers.setValue(workers)
+    widget.tracking_max_distance.setValue(0.3)
+    widget.tracking_gap_frames.setValue(1)
+    widget.tracking_package.setCurrentText("Trackpy")
+    assert widget.tracking_workers.isHidden()
+    assert not widget.tracking_memory.isHidden()
+    assert widget.tracking_ranges["y"].value() == 0.45
+    assert widget.tracking_memory.value() == 7
+    widget.tracking_package.setCurrentText("LapTrack")
+    assert widget.tracking_workers.value() == workers
+    assert widget.tracking_max_distance.value() == 0.3
+    widget.tracking_path.setText(str(path))
+    widget.tracking_all_channels.setChecked(True)
+    widget.tracking_min_length.setValue(2)
+    widget.tracking_frames["first"].setValue(1)
+    widget.tracking_frames["last"].setValue(3)
+    widget.run_tracking("preview")
+    qtbot.waitUntil(lambda: not widget._busy, timeout=30000)
+    preview = viewer.layers["Tracking preview: counts"]
+    assert set(preview.features["frame"]) == {1, 2, 3}
+    assert preview.metadata["configuration"]["tracking"]["workers"] == workers
+    assert not path.with_name("tracks.parquet").exists()
+    widget.run_tracking("full")
+    qtbot.waitUntil(lambda: not widget._busy, timeout=30000)
+    overlay = viewer.layers["Tracks: counts"]
+    assert overlay.features["particle"].nunique() == 3
+    for point in overlay.data[:, 1:]:
+        np.testing.assert_allclose(overlay.data_to_world(point), source.data_to_world(point))
+    original = overlay.data.copy()
+    widget.tracking_package.setCurrentText("Trackpy")
+    widget.tracking_workers.setValue(3)
+    widget.tracking_gap_frames.setValue(0)
+    widget.tracking_max_distance.setValue(2)
+    widget.run_tracking("saved")
+    qtbot.waitUntil(lambda: not widget._busy, timeout=10000)
+    np.testing.assert_array_equal(viewer.layers["Tracks: counts"].data, original)
+    assert widget.tracking_package.currentText() == "LapTrack"
+    assert widget.tracking_workers.value() == workers
+    assert widget.tracking_gap_frames.value() == 1
+    assert widget.tracking_max_distance.value() == 0.3
+    assert not widget.tracking_workers.isHidden()

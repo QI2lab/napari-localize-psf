@@ -1,10 +1,12 @@
-"""Trackpy adapters for saved localizations; no detection, fitting, or image IO."""
+"""Tracking adapters for saved localizations; no detection, fitting, or image IO."""
 
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Callable
 from concurrent.futures import CancelledError
+from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -351,6 +353,7 @@ def write_analysis_pdf(
 def link_localizations(
     path: str | Path,
     *,
+    tracker: Literal["trackpy", "laptrack"] = "trackpy",
     search_range_um: tuple[float, float, float] = (1.0, 1.0, 1.0),
     memory: int = 2,
     min_length: int = 10,
@@ -361,13 +364,16 @@ def link_localizations(
     converged_only: bool = True,
     adaptive_stop_um: float | None = None,
     adaptive_step: float = 0.95,
+    max_distance_um: float = 1.0,
+    gap_closing_missing_frames: int = 1,
+    workers: int = 1,
     input_uri: str = "",
     save: bool = False,
     frame_interval_s: float | None = None,
     cancelled: Event | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """Link saved fitted centers with Trackpy, independently for each channel.
+    """Link saved fitted centers with the selected package, independently per channel.
 
     Distances are Z/Y/X micrometers; 2D uses only Y/X. Frame limits are inclusive,
     zero-based source indices; None selects all available frames. Parquet filters
@@ -388,6 +394,15 @@ def link_localizations(
     ``adaptive_step`` (strictly between zero and one). With unequal radii,
     Trackpy rescales the stop so the smallest selected radius reaches this µm
     threshold first. No subnet-size limits or linking algorithms are overridden.
+
+    LapTrack uses its default squared-Euclidean metrics on physical XY or ZYX.
+    Both cost cutoffs are ``max_distance_um**2``, without scaling for elapsed
+    time. ``gap_closing_missing_frames=N`` allows a frame difference of N+1;
+    zero disables gap closing. Splitting and merging are disabled. One worker
+    selects LapTrack's serial backend; more select its Joblib backend with that
+    exact worker count. All other algorithm options retain upstream defaults.
+    Cancellation is checked around each complete LapTrack channel call; its
+    public API does not support interrupting an active linking call.
     Return linked rows plus saved localization metadata and tracking settings.
     """
     import pyarrow.parquet as pq
@@ -395,12 +410,44 @@ def link_localizations(
     from localize_psf.localization_io import to_trackpy_dataframe
 
     from .config import LocalizationConfig
+    from .runtime import package_versions
 
-    distances = np.asarray(search_range_um, dtype=float)
-    if distances.shape != (3,) or not np.all(np.isfinite(distances) & (distances > 0)):
-        raise ValueError("Displacement limits must be three positive finite Z/Y/X distances in µm")
-    if memory < 0 or min_length < 1 or dimensions not in {"2d", "3d"}:
-        raise ValueError("Use nonnegative memory, positive minimum length, and 2D or 3D tracking")
+    if tracker not in {"trackpy", "laptrack"}:
+        raise ValueError("Choose Trackpy or LapTrack")
+    if min_length < 1 or dimensions not in {"2d", "3d"}:
+        raise ValueError("Use a positive minimum length and 2D or 3D tracking")
+    if tracker == "trackpy":
+        distances = np.asarray(search_range_um, dtype=float)
+        if distances.shape != (3,) or not np.all(np.isfinite(distances) & (distances > 0)):
+            raise ValueError(
+                "Displacement limits must be three positive finite Z/Y/X distances in µm"
+            )
+        if memory < 0:
+            raise ValueError("Use nonnegative memory")
+        selected_distances = tuple(distances if dimensions == "3d" else distances[1:])
+        if adaptive_stop_um is not None and (
+            not np.isfinite(adaptive_stop_um) or not 0 < adaptive_stop_um < min(selected_distances)
+        ):
+            raise ValueError(
+                "Adaptive stop must be positive and smaller than every displacement limit"
+            )
+        if not np.isfinite(adaptive_step) or not 0 < adaptive_step < 1:
+            raise ValueError(
+                "Adaptive step must be a finite factor greater than zero and less than one"
+            )
+    else:
+        if not np.isfinite(max_distance_um) or max_distance_um <= 0:
+            raise ValueError("Maximum distance must be a positive finite number of µm")
+        if (
+            isinstance(gap_closing_missing_frames, bool)
+            or not isinstance(gap_closing_missing_frames, (int, np.integer))
+            or gap_closing_missing_frames < 0
+        ):
+            raise ValueError("Allowed missing frames must be a nonnegative integer")
+        if isinstance(workers, bool) or not isinstance(workers, (int, np.integer)) or workers < 1:
+            raise ValueError("Workers must be a positive integer")
+        if sys.version_info >= (3, 15):
+            raise ValueError("LapTrack supports Python 3.12–3.14; choose Trackpy on newer Python")
     if frame_interval_s is not None and (
         not np.isfinite(frame_interval_s) or frame_interval_s <= 0
     ):
@@ -409,15 +456,6 @@ def link_localizations(
         raise ValueError("Frame and channel indices must be nonnegative")
     if first_frame is not None and last_frame is not None and first_frame > last_frame:
         raise ValueError("The first tuning frame must not exceed the last frame")
-    selected_distances = tuple(distances if dimensions == "3d" else distances[1:])
-    if adaptive_stop_um is not None and (
-        not np.isfinite(adaptive_stop_um) or not 0 < adaptive_stop_um < min(selected_distances)
-    ):
-        raise ValueError("Adaptive stop must be positive and smaller than every displacement limit")
-    if not np.isfinite(adaptive_step) or not 0 < adaptive_step < 1:
-        raise ValueError(
-            "Adaptive step must be a finite factor greater than zero and less than one"
-        )
     if cancelled is not None and cancelled.is_set():
         raise CancelledError("Tracking cancelled")
     source = Path(path).expanduser()
@@ -464,8 +502,37 @@ def link_localizations(
     skipped = int((~finite).sum())
     points = points.loc[finite]
     position_columns = ["zum", "yum", "xum"] if dimensions == "3d" else ["yum", "xum"]
+    if tracker == "laptrack":
+        from laptrack import LapTrack
+
+        lap_tracker = LapTrack(
+            cutoff=max_distance_um**2,
+            gap_closing_cutoff=max_distance_um**2 if gap_closing_missing_frames else False,
+            gap_closing_max_frame_count=int(gap_closing_missing_frames) + 1,
+            splitting_cutoff=False,
+            merging_cutoff=False,
+            parallel_backend="serial" if workers == 1 else "joblib",
+            n_jobs=int(workers),
+        )
     frames, offset = [], 0
     for channel_id, selected in points.groupby("channel", sort=True):
+        if cancelled is not None and cancelled.is_set():
+            raise CancelledError("Tracking cancelled")
+        if tracker == "laptrack":
+            if progress is not None:
+                progress(f"Tracking channel {channel_id} with LapTrack ({workers} workers)")
+            linked, _, _ = lap_tracker.predict_dataframe(
+                selected,
+                coordinate_cols=position_columns,
+                only_coordinate_cols=False,
+                index_offset=offset,
+            )
+            if cancelled is not None and cancelled.is_set():
+                raise CancelledError("Tracking cancelled")
+            linked = linked.rename(columns={"track_id": "particle"})[[*points.columns, "particle"]]
+            offset = int(linked["particle"].max()) + 1
+            frames.append(linked)
+            continue
         groups = dict(iter(selected.groupby("frame", sort=True)))
         first, last = int(selected["frame"].min()), int(selected["frame"].max())
         empty = selected.iloc[:0]
@@ -501,22 +568,43 @@ def link_localizations(
     tracks["particle"] = tracks["particle"].astype("int64")
     tracks = tracks.sort_values(["particle", "frame"], kind="stable").reset_index(drop=True)
     settings = dict(
-        schema_version=1,
+        schema_version=2,
+        tracker=tracker,
+        tracker_version=tp.__version__ if tracker == "trackpy" else version("laptrack"),
+        package_versions={
+            name: value
+            for name, value in package_versions().items()
+            if name in {"trackpy", "laptrack", "laptrack_commit", "joblib"}
+        },
         source=str(source.resolve()),
-        search_range_zyx_um=distances.tolist(),
-        memory=memory,
         min_length=min_length,
         dimensions=dimensions,
         first_frame=first_frame,
         last_frame=last_frame,
         channel=channel,
         converged_only=converged_only,
-        adaptive_stop_um=adaptive_stop_um,
-        adaptive_step=adaptive_step,
         skipped_nonfinite=skipped,
         trackpy_version=tp.__version__,
         frame_interval_s=frame_interval_s,
     )
+    if tracker == "trackpy":
+        settings.update(
+            search_range_zyx_um=distances.tolist(),
+            memory=memory,
+            adaptive_stop_um=adaptive_stop_um,
+            adaptive_step=adaptive_step,
+        )
+    else:
+        settings.update(
+            max_distance_um=max_distance_um,
+            gap_closing_missing_frames=int(gap_closing_missing_frames),
+            workers=int(workers),
+            laptrack_parameters={
+                **lap_tracker.model_dump(mode="json"),
+                "parallel_backend": lap_tracker.parallel_backend.value,
+                "n_jobs": int(workers),
+            },
+        )
     metadata = {**metadata, "tracking": settings}
     if cancelled is not None and cancelled.is_set():
         raise CancelledError("Tracking cancelled")

@@ -12,6 +12,9 @@ def package_versions() -> dict[str, str]:
     for name in (
         "napari-localize-psf",
         "localize-psf",
+        "trackpy",
+        "laptrack",
+        "joblib",
         "pygpufit",
         "ufish",
         "onnxruntime-gpu",
