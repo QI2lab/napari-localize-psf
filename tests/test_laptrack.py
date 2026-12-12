@@ -11,6 +11,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from pypdf import PdfReader
+from tracking_truth import particle_memberships
 
 from napari_localize_psf.tracking import analyze_tracks, link_localizations
 
@@ -24,7 +25,7 @@ pytestmark = [
 @pytest.mark.parametrize("missing_frames, expected_tracks", [(0, 4), (1, 3)])
 @pytest.mark.parametrize("dimensions", ["2d", "3d"])
 def test_laptrack_normalizes_serial_and_parallel_tracks(
-    localizations, workers, missing_frames, expected_tracks, dimensions
+    localizations, localization_memberships, workers, missing_frames, expected_tracks, dimensions
 ):
     path, _ = localizations
     before = path.read_bytes()
@@ -45,6 +46,7 @@ def test_laptrack_normalizes_serial_and_parallel_tracks(
     assert len(tracks) == 14
     assert tracks["particle"].dtype == np.int64
     assert tracks["particle"].nunique() == expected_tracks
+    assert particle_memberships(tracks) == localization_memberships[missing_frames]
     assert tracks.groupby("particle")["channel"].nunique().eq(1).all()
     assert not tracks.duplicated(["particle", "frame"]).any()
     assert set(tracks["candidate_id"]) == set(range(14))
@@ -58,6 +60,7 @@ def test_laptrack_normalizes_serial_and_parallel_tracks(
         min_length=2,
     )
     assert tracks.columns.tolist() == reference.columns.tolist()
+    assert particle_memberships(reference) == localization_memberships[missing_frames]
     pd.testing.assert_frame_equal(
         tracks.drop(columns="particle").sort_values("candidate_id").reset_index(drop=True),
         reference.drop(columns="particle").sort_values("candidate_id").reset_index(drop=True),
@@ -184,3 +187,34 @@ def test_laptrack_rejects_invalid_adapter_settings(localizations, settings):
     with pytest.raises(ValueError):
         link_localizations(path, **{"tracker": "laptrack", "save": True, **settings})
     assert not path.with_name("tracking.json").exists()
+
+
+@pytest.mark.parametrize("dimensions", ["2d", "3d"])
+@pytest.mark.parametrize(
+    "tracker, workers",
+    [("trackpy", 1), ("laptrack", 1), ("laptrack", 2)],
+)
+def test_close_particles_preserve_ground_truth_through_a_blink(
+    nearby_localizations, tracker, workers, dimensions
+):
+    path, truth = nearby_localizations
+    tracks, _ = link_localizations(
+        path,
+        tracker=tracker,
+        dimensions=dimensions,
+        search_range_um=(0.5, 0.5, 0.5),
+        memory=2,
+        max_distance_um=0.5,
+        gap_closing_missing_frames=2,
+        workers=workers,
+        min_length=2,
+    )
+    # Only a completed Trackpy run with an identity mismatch is an expected
+    # failure. Upstream exceptions still fail, and an improvement passes normally.
+    actual = particle_memberships(tracks)
+    if tracker == "trackpy" and actual != truth:
+        pytest.xfail(
+            "Trackpy memory assigns B's frame-two detection to the blinking particle A: "
+            f"expected {truth}, got {actual}"
+        )
+    assert actual == truth

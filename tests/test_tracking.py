@@ -11,6 +11,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from pypdf import PdfReader
+from tracking_truth import particle_memberships
 
 from napari_localize_psf.tracking import analyze_tracks, link_localizations, write_analysis_pdf
 
@@ -19,7 +20,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.mark.parametrize("memory, expected_tracks", [(0, 4), (1, 3)])
 def test_real_linking_preserves_units_gaps_channels_and_candidate_ids(
-    localizations, memory, expected_tracks
+    localizations, localization_memberships, memory, expected_tracks
 ):
     path, _ = localizations
     before = path.read_bytes()
@@ -28,6 +29,7 @@ def test_real_linking_preserves_units_gaps_channels_and_candidate_ids(
     )
     assert len(tracks) == 14
     assert tracks["particle"].nunique() == expected_tracks
+    assert particle_memberships(tracks) == localization_memberships[memory]
     assert tracks.groupby("particle")["channel"].nunique().eq(1).all()
     assert set(tracks["candidate_id"]) == set(range(14))
     assert metadata["tracking"]["skipped_nonfinite"] == 1
