@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "napari-localize-psf"
-version = "0.3.2"
+version = "0.3.3"
 description = "Interactive configuration of QI2lab spot localization in napari."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -77,7 +77,7 @@ packages = ["src/napari_localize_psf"]
 allow-direct-references = true
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "docs", "examples", "pyproject.toml", "uv.lock", ".python-version", "README.md", "AGENTS.md"]
+include = ["src", "tests", "docs", "examples", "pyproject.toml", ".python-version", "README.md", "AGENTS.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

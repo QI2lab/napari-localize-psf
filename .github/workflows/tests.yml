@@ -44,7 +44,7 @@ jobs:
           cache-local-path: ${{ runner.temp }}/uv-cache
           prune-cache: true
           cache-suffix: ${{ matrix.python }}
-          cache-dependency-glob: uv.lock
+          cache-dependency-glob: pyproject.toml
 
       - name: Set up Qt and OpenGL display
         uses: pyvista/setup-headless-display-action@10e6efb97af3cd1523828f0e22c39f0e4567f3e4 # v5.2.0
@@ -55,9 +55,10 @@ jobs:
           install-mesa3d-offscreen: false
 
       - name: Install plugin test dependencies
+        # Generate a local CI lockfile; lockfiles are not committed to the repository.
         # The test group includes upstream core APIs without GPU/example extras.
         run: >-
-          uv sync --locked --only-group dev --only-group test --python ${{ matrix.python }}
+          uv sync --only-group dev --only-group test --python ${{ matrix.python }}
 
       - name: Install plugin
         run: uv pip install --no-deps --editable .
