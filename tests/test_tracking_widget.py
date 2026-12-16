@@ -13,7 +13,11 @@ from napari_localize_psf.widget import LocalizationWidget
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.parametrize("axes", ["tzyx", "tyxz", "tyx"])
+@pytest.mark.parametrize(
+    "axes, localizations",
+    [("tzyx", "3d"), ("tyxz", "3d"), ("tyx", "2d")],
+    indirect=["localizations"],
+)
 def test_widget_tunes_executes_saves_and_reloads_tracks(viewer, qtbot, localizations, axes):
     path, config = localizations
     shape = {"t": 5, "z": 12, "y": 30, "x": 40}
@@ -80,6 +84,7 @@ def test_widget_tunes_executes_saves_and_reloads_tracks(viewer, qtbot, localizat
     saved = json.loads(path.with_name("tracking.json").read_text())
     assert saved["tracking"]["first_frame"] is None and saved["tracking"]["last_frame"] is None
     assert saved["tracking"]["frame_interval_s"] == 0.015
+    assert saved["tracking"]["dimensions"] == config.fit_model
     assert saved["tracking"]["adaptive_stop_um"] == 0.1
     assert saved["tracking"]["adaptive_step"] == 0.99
     for name in saved["tracking"]["analysis"]["files"]:

@@ -64,7 +64,6 @@ _GROUPS = {
         "tracking_package",
         "tracking_path",
         "tracking_frames",
-        "tracking_dimensions",
         "tracking_frame_interval",
         "tracking_ranges",
         "tracking_memory",

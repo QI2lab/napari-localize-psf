@@ -39,11 +39,11 @@ def test_real_linking_preserves_units_gaps_channels_and_candidate_ids(
     assert not path.with_name("tracks.parquet").exists()
 
 
-@pytest.mark.parametrize("dimensions", ["2d", "3d"])
-def test_adaptive_parameters_link_a_crowded_localization_table(localizations, dimensions):
+@pytest.mark.parametrize("localizations", ["2d", "3d"], indirect=True)
+def test_adaptive_parameters_link_a_crowded_localization_table(localizations):
     from trackpy import SubnetOversizeException
 
-    path, _ = localizations
+    path, config = localizations
     metadata = pq.read_schema(path).metadata
     # Simulated contracting-grid coordinates from Trackpy's adaptive-search
     # tutorial challenge the real linker through the plugin's Parquet adapter.
@@ -62,12 +62,11 @@ def test_adaptive_parameters_link_a_crowded_localization_table(localizations, di
         }
     ).replace_schema_metadata(metadata)
     pq.write_table(table, path)
-    ranges = (0.2 if dimensions == "2d" else 1.9, 0.95, 0.95)
+    ranges = (0.2 if config.fit_model == "2d" else 1.9, 0.95, 0.95)
     with pytest.raises(SubnetOversizeException):
-        link_localizations(path, dimensions=dimensions, search_range_um=ranges, min_length=2)
+        link_localizations(path, search_range_um=ranges, min_length=2)
     fine, settings = link_localizations(
         path,
-        dimensions=dimensions,
         search_range_um=ranges,
         min_length=2,
         adaptive_stop_um=0.56,
@@ -79,7 +78,6 @@ def test_adaptive_parameters_link_a_crowded_localization_table(localizations, di
     assert settings["tracking"]["adaptive_step"] == 0.99
     coarse, _ = link_localizations(
         path,
-        dimensions=dimensions,
         search_range_um=ranges,
         min_length=2,
         adaptive_stop_um=0.56,
@@ -90,20 +88,14 @@ def test_adaptive_parameters_link_a_crowded_localization_table(localizations, di
 
 
 @pytest.mark.parametrize(
-    "fit_model, frame_interval_s, step_components",
+    "localizations, frame_interval_s, step_components",
     [("3d", None, "rzyx"), ("3d", 0.02, "rzyx"), ("2d", 0.02, "ryx")],
+    indirect=["localizations"],
 )
 def test_frame_selection_minimum_length_empty_and_saved_results(
-    localizations, fit_model, frame_interval_s, step_components
+    localizations, frame_interval_s, step_components
 ):
     path, config = localizations
-    if fit_model == "2d":
-        table = pq.read_table(path)
-        saved = json.loads(table.schema.metadata[b"localize_psf"])
-        saved["metadata"]["fit_model"] = fit_model
-        pq.write_table(
-            table.replace_schema_metadata({b"localize_psf": json.dumps(saved).encode()}), path
-        )
     preview, metadata = link_localizations(
         path,
         search_range_um=(0.3, 0.3, 0.3),
@@ -121,7 +113,6 @@ def test_frame_selection_minimum_length_empty_and_saved_results(
     tracks, metadata = link_localizations(
         path,
         search_range_um=(0.3, 0.3, 0.3),
-        dimensions="2d",
         memory=1,
         channel=1,
         min_length=2,
@@ -134,6 +125,7 @@ def test_frame_selection_minimum_length_empty_and_saved_results(
     assert metadata["tracking"]["first_frame"] is None
     assert metadata["tracking"]["channel"] == 1
     assert metadata["tracking"]["frame_interval_s"] == frame_interval_s
+    assert metadata["tracking"]["dimensions"] == config.fit_model
     analysis = metadata["tracking"]["analysis"]
     assert len(analysis["files"]) == 4
     reader = PdfReader(path.with_name(analysis["report_file"]))
@@ -303,8 +295,10 @@ def test_empty_analysis_and_cancelled_analysis_preserve_saved_files(localization
     assert len(PdfReader(path.with_name("tracking_analysis.pdf")).pages) == 6
 
 
-@pytest.mark.parametrize("dimensions, expected_tracks", [("2d", 1), ("3d", 0)])
-def test_dimensional_selection_uses_physical_positions(localizations, dimensions, expected_tracks):
+@pytest.mark.parametrize(
+    "localizations, expected_tracks", [("2d", 1), ("3d", 0)], indirect=["localizations"]
+)
+def test_saved_fit_model_selects_physical_positions(localizations, expected_tracks):
     path, _ = localizations
     table = pq.read_table(path).slice(0, 2)
     parameters = np.asarray(table["fit_params"].to_pylist())
@@ -313,9 +307,7 @@ def test_dimensional_selection_uses_physical_positions(localizations, dimensions
         table.schema.get_field_index("fit_params"), "fit_params", pa.array(parameters.tolist())
     )
     pq.write_table(table, path)
-    tracks, _ = link_localizations(
-        path, search_range_um=(0.2, 0.3, 0.3), dimensions=dimensions, min_length=2
-    )
+    tracks, _ = link_localizations(path, search_range_um=(0.2, 0.3, 0.3), min_length=2)
     assert tracks["particle"].nunique() == expected_tracks
 
 

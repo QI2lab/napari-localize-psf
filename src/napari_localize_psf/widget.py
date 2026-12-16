@@ -569,9 +569,6 @@ class LocalizationWidget(QWidget):
             box.setValue(value)
             self.tracking_frames[key] = box
             form.addRow(label, box)
-        self.tracking_dimensions = QComboBox()
-        self.tracking_dimensions.addItems(["3d", "2d"])
-        form.addRow("Link positions", self.tracking_dimensions)
         self.tracking_frame_interval = QDoubleSpinBox()
         self.tracking_frame_interval.setDecimals(9)
         self.tracking_frame_interval.setRange(0, 1e9)
@@ -590,12 +587,10 @@ class LocalizationWidget(QWidget):
             box.setToolTip(
                 "Trackpy search_range: maximum linking distance along this axis in µm. "
                 "Adaptive search reduces this range locally when a subnet is too large."
+                + (" The Z range applies to 3D fits." if axis == "z" else "")
             )
             self.tracking_ranges[axis] = box
             form.addRow(f"Maximum search range {axis.upper()} (µm)", box)
-        self.tracking_dimensions.currentTextChanged.connect(
-            lambda value: self.tracking_ranges["z"].setEnabled(value == "3d")
-        )
         self.tracking_memory = QSpinBox()
         self.tracking_memory.setRange(0, 1_000_000)
         self.tracking_memory.setValue(2)
@@ -1274,8 +1269,7 @@ class LocalizationWidget(QWidget):
             if len(axes) == layer.ndim and "t" in axes:
                 for box in self.tracking_frames.values():
                     box.setMaximum(shape[axes.index("t")] - 1)
-            if "z" not in axes:
-                self.tracking_dimensions.setCurrentText("2d")
+            self.tracking_ranges["z"].setEnabled("z" in axes)
             for axis, all_box, selector in (
                 ("t", self.results_all_timepoints, self.results_timepoint),
                 ("c", self.results_all_channels, self.results_channel),
@@ -1388,6 +1382,7 @@ class LocalizationWidget(QWidget):
             self._tracking_tune_form.setRowVisible(control, laptrack)
         self.tracking_note.setText(
             "Tune on an inclusive frame range. Displacements use physical µm. "
+            "The saved fit model determines the linking axes. "
             + (
                 "LapTrack uses a radial distance for linking and gap closing, with splitting "
                 "and merging disabled. Cancellation waits for the current channel to finish. "
@@ -1432,7 +1427,6 @@ class LocalizationWidget(QWidget):
                 search_range_um=tuple(self.tracking_ranges[axis].value() for axis in "zyx"),
                 memory=self.tracking_memory.value(),
                 min_length=self.tracking_min_length.value(),
-                dimensions=self.tracking_dimensions.currentText() if "z" in axes else "2d",
                 first_frame=self.tracking_frames["first"].value() if scope == "preview" else None,
                 last_frame=self.tracking_frames["last"].value() if scope == "preview" else None,
                 channel=None
@@ -1672,7 +1666,6 @@ class LocalizationWidget(QWidget):
                     self.tracking_max_distance.setValue(settings["max_distance_um"])
                     self.tracking_gap_frames.setValue(settings["gap_closing_missing_frames"])
                     self.tracking_workers.setValue(settings["workers"])
-                self.tracking_dimensions.setCurrentText(settings["dimensions"])
                 self.tracking_min_length.setValue(settings["min_length"])
                 self.tracking_converged.setChecked(settings["converged_only"])
                 if "frame_interval_s" in settings:

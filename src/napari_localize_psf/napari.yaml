@@ -421,13 +421,6 @@ contributions:
           title: Last frame
           type: integer
           default: 49
-        tracking_dimensions:
-          title: Link positions
-          type: string
-          default: 3d
-          enum:
-          - 3d
-          - 2d
         tracking_frame_interval:
           title: Frame interval (s)
           type: number

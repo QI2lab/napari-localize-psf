@@ -27,9 +27,8 @@ def analyze_tracks(
 
     Input rows have unique (channel, particle, frame) identities and finite
     physical ``zum/yum/xum`` positions in µm. Signed components and radial
-    magnitude use ZYX, including Z when linking used an XY search. Planar data
-    have constant Z. Only adjacent-frame observations contribute to step
-    distributions; gaps are never treated as one-frame steps. Marginals use
+    magnitude use ZYX. Planar data have constant Z. Only adjacent-frame observations
+    contribute to step distributions; gaps are never treated as one-frame steps. Marginals use
     one set of NumPy Freedman–Diaconis histogram bins pooled across every
     component and channel, retaining raw step samples too.
 
@@ -359,7 +358,6 @@ def link_localizations(
     search_range_um: tuple[float, float, float] = (1.0, 1.0, 1.0),
     memory: int = 2,
     min_length: int = 10,
-    dimensions: Literal["2d", "3d"] = "3d",
     first_frame: int | None = None,
     last_frame: int | None = None,
     channel: int | None = None,
@@ -379,8 +377,8 @@ def link_localizations(
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Link saved fitted centers with the selected package, independently per channel.
 
-    Distances are Z/Y/X micrometers; 2D uses only Y/X. Frame limits are inclusive,
-    zero-based source indices; None selects all available frames. Parquet filters
+    The saved fit model selects Z/Y/X or Y/X micrometers for linking. Frame limits
+    are inclusive, zero-based source indices; None selects all available frames. Parquet filters
     select frames/channels before reading. The upstream converter supplies pixel
     and physical coordinates; saved acceptance masks are preserved. Nonfinite
     centers are excluded and counted. Candidate IDs, when present, are retained.
@@ -418,8 +416,8 @@ def link_localizations(
 
     if tracker not in {"trackpy", "laptrack"}:
         raise ValueError("Choose Trackpy or LapTrack")
-    if min_length < 1 or dimensions not in {"2d", "3d"}:
-        raise ValueError("Use a positive minimum length and 2D or 3D tracking")
+    if min_length < 1:
+        raise ValueError("Use a positive minimum track length")
     if tracker == "trackpy":
         distances = np.asarray(search_range_um, dtype=float)
         if distances.shape != (3,) or not np.all(np.isfinite(distances) & (distances > 0)):
@@ -428,13 +426,6 @@ def link_localizations(
             )
         if memory < 0:
             raise ValueError("Use nonnegative memory")
-        selected_distances = tuple(distances if dimensions == "3d" else distances[1:])
-        if adaptive_stop_um is not None and (
-            not np.isfinite(adaptive_stop_um) or not 0 < adaptive_stop_um < min(selected_distances)
-        ):
-            raise ValueError(
-                "Adaptive stop must be positive and smaller than every displacement limit"
-            )
         if not np.isfinite(adaptive_step) or not 0 < adaptive_step < 1:
             raise ValueError(
                 "Adaptive step must be a finite factor greater than zero and less than one"
@@ -470,11 +461,22 @@ def link_localizations(
     if not required <= set(schema.names) or b"localize_psf" not in (schema.metadata or {}):
         raise ValueError("Select a localize-psf localizations.parquet file")
     metadata = json.loads(schema.metadata[b"localize_psf"])["metadata"]
+    dimensions = metadata.get("fit_model", "3d")
+    if dimensions not in ("2d", "3d"):
+        raise ValueError("Saved localizations must use a 2D or 3D fit model")
     LocalizationConfig.model_validate_json(
         json.dumps({key: metadata[key] for key in ("voxel_size_zyx_um", "origin_zyx_um")})
     )
     if not matches_source(metadata, input_uri, series, position):
         raise ValueError("Select the localizations' matching input image and position in Data")
+    if tracker == "trackpy":
+        selected_distances = tuple(distances if dimensions == "3d" else distances[1:])
+        if adaptive_stop_um is not None and (
+            not np.isfinite(adaptive_stop_um) or not 0 < adaptive_stop_um < min(selected_distances)
+        ):
+            raise ValueError(
+                "Adaptive stop must be positive and smaller than every displacement limit"
+            )
     filters = [
         (name, operator, value)
         for name, operator, value in (
@@ -609,7 +611,7 @@ def link_localizations(
     if save:
         import pyarrow as pa
 
-        step_components = "ryx" if metadata.get("fit_model") == "2d" else "rzyx"
+        step_components = "ryx" if dimensions == "2d" else "rzyx"
         analyses = analyze_tracks(
             tracks, frame_interval_s=frame_interval_s, cancelled=cancelled, progress=progress
         )

@@ -50,7 +50,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 @pytest.fixture
-def localizations(tmp_path):
+def localizations(tmp_path, request):
     """Serialize simulated physical coordinates as a real localization input table.
 
     No detector or fitting backend is replaced: these coordinates are the input
@@ -73,6 +73,7 @@ def localizations(tmp_path):
     parameters = [[500, -2 + 0.1 * frame, y, -0.4, 0.15, 0.3, 5] for _, frame, y in rows]
     config = LocalizationConfig(
         input_uri=str(tmp_path / "source.ome.zarr"),
+        fit_model=getattr(request, "param", "3d"),
         voxel_size_zyx_um=spacing,
         origin_zyx_um=origin,
     )
