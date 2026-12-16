@@ -87,6 +87,12 @@ processes and can increase memory use. Cancellation waits for the current LapTra
 channel to finish. Both packages use the same output formats and motion analyses;
 a full run replaces the previous saved tracking results beside the localizations.
 
+With **Trackpy**, enable **Correct drift** in **Tune** to apply Trackpy's
+drift correction in previews and full tracking runs. Trackpy estimates drift
+from the linked tracks in each channel and position. Track overlays, saved
+trajectories, and motion analyses use corrected positions. The `*_raw` columns
+in the tracks preserve the original positions in pixels and micrometers.
+
 Use **Display** to limit trajectories to **± frames** around napari's current
 timepoint. Turn the limit off to see their full duration. To restrict localization
 points and tracks spatially, select **Draw ROI**, then draw a rectangle, ellipse

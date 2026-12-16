@@ -40,6 +40,53 @@ def test_real_linking_preserves_units_gaps_channels_and_candidate_ids(
 
 
 @pytest.mark.parametrize("localizations", ["2d", "3d"], indirect=True)
+def test_trackpy_removes_known_drift_in_each_channel(localizations, localization_memberships):
+    path, config = localizations
+    table = pq.read_table(path)
+    frame = table["candidate_timepoints"].to_numpy()
+    channel = table["candidate_channels"].to_numpy()
+    offsets = (frame * np.where(channel == 0, 1, -1))[:, None] * [0.1, 0.04, 0.03]
+    fits = np.array(table["fit_params"].to_pylist())
+    fits[:, 1] = -2
+    fits[:, 1:4] += offsets
+    table = table.set_column(
+        table.schema.get_field_index("fit_params"), "fit_params", pa.array(fits.tolist())
+    )
+    pq.write_table(table, path)
+
+    settings = dict(search_range_um=(0.3, 0.3, 0.3), memory=1, min_length=2)
+    raw, metadata = link_localizations(path, **settings)
+    assert metadata["tracking"]["drift_correction"] is False
+    tracks, metadata = link_localizations(path, **settings, drift_correction=True, save=True)
+    assert particle_memberships(tracks) == localization_memberships[1]
+    assert metadata["tracking"]["drift_correction"] is True
+    assert metadata["tracking"]["analysis"]["drift_subtracted"] is True
+    pd.testing.assert_frame_equal(pd.read_parquet(path.with_name("tracks.parquet")), tracks)
+    for index, axis in enumerate("zyx"):
+        physical = f"{axis}um"
+        np.testing.assert_array_equal(tracks[f"{axis}_raw"], raw[axis])
+        np.testing.assert_array_equal(tracks[f"{physical}_raw"], raw[physical])
+        if axis == "z" and config.fit_model == "2d":
+            np.testing.assert_array_equal(tracks[physical], raw[physical])
+            np.testing.assert_array_equal(tracks[axis], raw[axis])
+            continue
+        initial = raw.groupby("particle")[physical].transform("first")
+        np.testing.assert_allclose(tracks[physical], initial, atol=1e-12)
+        np.testing.assert_allclose(
+            tracks[axis], (initial - config.origin_zyx_um[index]) / config.voxel_size_zyx_um[index]
+        )
+    steps = pd.read_parquet(path.with_name("step_sizes.parquet"))
+    step_columns = ["dy_um", "dx_um"] if config.fit_model == "2d" else ["dz_um", "dy_um", "dx_um"]
+    np.testing.assert_allclose(steps[step_columns], 0, atol=1e-12)
+
+    one_frame, metadata = link_localizations(
+        path, first_frame=1, last_frame=1, min_length=1, drift_correction=True
+    )
+    assert metadata["tracking"]["drift_subtracted"] is False
+    np.testing.assert_array_equal(one_frame["xum"], one_frame["xum_raw"])
+
+
+@pytest.mark.parametrize("localizations", ["2d", "3d"], indirect=True)
 def test_adaptive_parameters_link_a_crowded_localization_table(localizations):
     from trackpy import SubnetOversizeException
 

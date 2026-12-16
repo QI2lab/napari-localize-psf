@@ -121,10 +121,12 @@ def test_ome_positions_preview_and_track_independently(
     assert str(path) in command and "--all-positions" in command
     assert json.loads(settings_file.read_text())["preview"]["position"] == 1
     widget.tracking_min_length.setValue(2)
+    widget.tracking_drift_correction.setChecked(True)
     widget.tracking_preview_button.click()
     qtbot.waitUntil(lambda: not widget._busy, timeout=15000)
     selected_layer = widget.layers.currentData()
     preview = viewer.layers[f"Tracking preview: {selected_layer.name}"]
+    assert preview.metadata["configuration"]["tracking"]["drift_subtracted"]
     assert preview.metadata["batch_results_path"] == str(
         position_output_dir(root, 1) / "localizations.parquet"
     )
@@ -132,9 +134,13 @@ def test_ome_positions_preview_and_track_independently(
     widget.tracking_run_button.click()
     qtbot.waitUntil(lambda: not widget._busy, timeout=30000)
     assert "2 position folders" in widget.tracking_status.text()
-    assert all(
-        (position_output_dir(root, index) / "tracks.parquet").is_file() for index in range(2)
-    )
+    for index in range(2):
+        output = position_output_dir(root, index)
+        tracks = pq.read_table(output / "tracks.parquet").to_pandas()
+        np.testing.assert_allclose(tracks["xum"], -2.0)
+        np.testing.assert_allclose(tracks["xum_raw"], -2.0 + 0.1 * tracks["frame"])
+        settings = json.loads((output / "tracking.json").read_text())["tracking"]
+        assert settings["analysis"]["drift_subtracted"]
     assert [layer.name for layer in viewer.layers if layer.name.startswith("Tracks:")] == [
         f"Tracks: {selected_layer.name}"
     ]

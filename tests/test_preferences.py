@@ -91,6 +91,7 @@ def test_gui_parameters_restore_from_napari_preferences(viewer, qtbot, tmp_path)
     widget.tracking_min_length.setValue(3)
     widget.tracking_adaptive_stop.setValue(0.05)
     widget.tracking_adaptive_step.setValue(0.8)
+    widget.tracking_drift_correction.setChecked(True)
     widget.tracking_package.setCurrentText("LapTrack")
     widget.tracking_max_distance.setValue(0.32)
     widget.tracking_gap_frames.setValue(3)
@@ -130,6 +131,7 @@ def test_gui_parameters_restore_from_napari_preferences(viewer, qtbot, tmp_path)
     assert restored.tracking_adaptive_stop.value() == 0.05
     assert restored.tracking_adaptive_step.value() == 0.8
     assert restored.tracking_adaptive_step.isEnabled()
+    assert restored.tracking_drift_correction.isChecked()
     assert restored.tracking_package.currentText() == "LapTrack"
     assert restored.tracking_max_distance.value() == 0.32
     assert restored.tracking_gap_frames.value() == 3

@@ -453,6 +453,10 @@ contributions:
           title: Adaptive step factor
           type: number
           default: 0.95
+        tracking_drift_correction:
+          title: Correct drift (Trackpy)
+          type: boolean
+          default: false
         tracking_max_distance:
           title: LapTrack maximum distance (µm)
           type: number

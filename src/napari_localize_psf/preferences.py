@@ -70,6 +70,7 @@ _GROUPS = {
         "tracking_min_length",
         "tracking_adaptive_stop",
         "tracking_adaptive_step",
+        "tracking_drift_correction",
         "tracking_max_distance",
         "tracking_gap_frames",
         "tracking_workers",

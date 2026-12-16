@@ -625,6 +625,13 @@ class LocalizationWidget(QWidget):
             lambda value: self.tracking_adaptive_step.setEnabled(value > 0)
         )
         form.addRow("Adaptive step factor", self.tracking_adaptive_step)
+        self.tracking_drift_correction = QCheckBox("Correct drift")
+        self.tracking_drift_correction.setToolTip(
+            "Estimate and subtract drift from linked tracks independently per channel. "
+            "The track overlay and analyses use corrected coordinates. "
+            "Original positions are kept in the *_raw track features."
+        )
+        form.addRow(self.tracking_drift_correction)
         self.tracking_max_distance = QDoubleSpinBox()
         self.tracking_max_distance.setDecimals(6)
         self.tracking_max_distance.setRange(0.000001, 1_000_000)
@@ -1372,6 +1379,7 @@ class LocalizationWidget(QWidget):
             self.tracking_memory,
             self.tracking_adaptive_stop,
             self.tracking_adaptive_step,
+            self.tracking_drift_correction,
         ):
             self._tracking_tune_form.setRowVisible(control, not laptrack)
         for control in (
@@ -1422,8 +1430,9 @@ class LocalizationWidget(QWidget):
             source = layer.metadata.get("napari_localize_psf", {})
             source_uri = source.get("input_uri", layer.source.path or "")
             selected_position = source.get("position_number")
+            tracker = self.tracking_package.currentText().lower()
             settings = dict(
-                tracker=self.tracking_package.currentText().lower(),
+                tracker=tracker,
                 search_range_um=tuple(self.tracking_ranges[axis].value() for axis in "zyx"),
                 memory=self.tracking_memory.value(),
                 min_length=self.tracking_min_length.value(),
@@ -1435,6 +1444,8 @@ class LocalizationWidget(QWidget):
                 converged_only=self.tracking_converged.isChecked(),
                 adaptive_stop_um=self.tracking_adaptive_stop.value() or None,
                 adaptive_step=self.tracking_adaptive_step.value(),
+                drift_correction=tracker == "trackpy"
+                and self.tracking_drift_correction.isChecked(),
                 max_distance_um=self.tracking_max_distance.value(),
                 gap_closing_missing_frames=self.tracking_gap_frames.value(),
                 workers=self.tracking_workers.value(),
@@ -1650,8 +1661,8 @@ class LocalizationWidget(QWidget):
             self.status.setText(text)
         elif self._job_kind.startswith("Tracking "):
             tracks, metadata, path, axes, skipped = cast(BatchOverlay, value)
+            settings = metadata["tracking"]
             if self._job_kind == "Tracking saved":
-                settings = metadata["tracking"]
                 tracker = settings.get("tracker", "trackpy")
                 self.tracking_package.setCurrentText(
                     "LapTrack" if tracker == "laptrack" else "Trackpy"
@@ -1662,6 +1673,9 @@ class LocalizationWidget(QWidget):
                     self.tracking_memory.setValue(settings["memory"])
                     self.tracking_adaptive_stop.setValue(settings["adaptive_stop_um"] or 0)
                     self.tracking_adaptive_step.setValue(settings.get("adaptive_step", 0.95))
+                    self.tracking_drift_correction.setChecked(
+                        settings.get("drift_correction", False)
+                    )
                 else:
                     self.tracking_max_distance.setValue(settings["max_distance_um"])
                     self.tracking_gap_frames.setValue(settings["gap_closing_missing_frames"])
@@ -1703,6 +1717,8 @@ class LocalizationWidget(QWidget):
                 )
                 self.display.add_tracks(overlay)
             text = f"{tracks['particle'].nunique()} tracks, {len(tracks)} linked localizations."
+            if settings.get("drift_correction") and not settings.get("drift_subtracted"):
+                text += " Drift could not be estimated for the displayed tracks."
             if skipped:
                 text += f" Skipped {skipped} nonfinite centers."
             if self._job_kind == "Tracking full":

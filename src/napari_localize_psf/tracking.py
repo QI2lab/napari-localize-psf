@@ -364,6 +364,7 @@ def link_localizations(
     converged_only: bool = True,
     adaptive_stop_um: float | None = None,
     adaptive_step: float = 0.95,
+    drift_correction: bool = False,
     max_distance_um: float = 1.0,
     gap_closing_missing_frames: int = 1,
     workers: int = 1,
@@ -396,6 +397,10 @@ def link_localizations(
     ``adaptive_step`` (strictly between zero and one). With unequal radii,
     Trackpy rescales the stop so the smallest selected radius reaches this µm
     threshold first. No subnet-size limits or linking algorithms are overridden.
+    ``drift_correction`` uses Trackpy to estimate and subtract per-channel
+    drift from the retained tracks in the linking axes. Track coordinates and
+    analyses use the corrected positions. ``*_raw`` columns keep the original
+    pixel and micrometer coordinates.
 
     LapTrack uses its default squared-Euclidean metrics on physical XY or ZYX.
     Both cost cutoffs are ``max_distance_um**2``, without scaling for elapsed
@@ -431,6 +436,8 @@ def link_localizations(
                 "Adaptive step must be a finite factor greater than zero and less than one"
             )
     else:
+        if drift_correction:
+            raise ValueError("Drift correction is available with Trackpy only")
         if not np.isfinite(max_distance_um) or max_distance_um <= 0:
             raise ValueError("Maximum distance must be a positive finite number of µm")
         if (
@@ -501,7 +508,8 @@ def link_localizations(
     finite = np.isfinite(points[["zum", "yum", "xum"]].to_numpy()).all(axis=1)
     skipped = int((~finite).sum())
     points = points.loc[finite]
-    position_columns = ["zum", "yum", "xum"] if dimensions == "3d" else ["yum", "xum"]
+    spatial_axes = "zyx" if dimensions == "3d" else "yx"
+    position_columns = [f"{axis}um" for axis in spatial_axes]
     if tracker == "laptrack":
         from laptrack import LapTrack
 
@@ -566,6 +574,28 @@ def link_localizations(
     if len(tracks):
         tracks = tp.filter_stubs(tracks, threshold=min_length).reset_index(drop=True)
     tracks["particle"] = tracks["particle"].astype("int64")
+    drift_subtracted = False
+    if drift_correction:
+        for column in ("z", "y", "x", "zum", "yum", "xum"):
+            tracks[f"{column}_raw"] = tracks[column]
+        tracks = tracks.astype(dict.fromkeys(position_columns, "float64"))
+        pixel_columns = list(spatial_axes)
+        origin = np.asarray(metadata["origin_zyx_um"])[-len(spatial_axes) :]
+        spacing = np.asarray(metadata["voxel_size_zyx_um"])[-len(spatial_axes) :]
+        corrected_channels = []
+        for channel_id, rows in tracks.groupby("channel", sort=True):
+            if cancelled is not None and cancelled.is_set():
+                raise CancelledError("Tracking cancelled")
+            if progress is not None:
+                progress(f"Correcting drift in channel {channel_id}")
+            drift = tp.compute_drift(rows, pos_columns=position_columns)
+            if not drift.empty:
+                drift_subtracted = True
+                rows = tp.subtract_drift(rows, drift).reset_index(drop=True)
+                rows[pixel_columns] = (rows[position_columns].to_numpy() - origin) / spacing
+            corrected_channels.append(rows)
+        if corrected_channels:
+            tracks = pd.concat(corrected_channels, ignore_index=True)
     tracks = tracks.sort_values(["particle", "frame"], kind="stable").reset_index(drop=True)
     settings = dict(
         schema_version=2,
@@ -593,6 +623,8 @@ def link_localizations(
             memory=memory,
             adaptive_stop_um=adaptive_stop_um,
             adaptive_step=adaptive_step,
+            drift_correction=drift_correction,
+            drift_subtracted=drift_subtracted,
         )
     else:
         settings.update(
@@ -630,7 +662,7 @@ def link_localizations(
             position_unit="micrometer",
             msd_unit="micrometer**2",
             frame_interval_s=frame_interval_s,
-            drift_subtracted=False,
+            drift_subtracted=drift_subtracted,
             msd_min_observations=2,
             motion_coordinate_dtype="float64",
             report_pages_per_channel=len(step_components) + 2,
