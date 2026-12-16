@@ -10,10 +10,16 @@ contributions:
     - id: napari-localize-psf.ome_zarr
       title: Open OME-Zarr
       python_name: napari_localize_psf.data:get_ome_zarr_reader
+    - id: napari-localize-psf.ome_tiff
+      title: Open OME-TIFF
+      python_name: napari_localize_psf.data:get_ome_tiff_reader
   readers:
     - command: napari-localize-psf.ome_zarr
       filename_patterns: ['*.zarr']
       accepts_directories: true
+    - command: napari-localize-psf.ome_tiff
+      filename_patterns: ['*.tif', '*.tiff']
+      accepts_directories: false
   widgets:
     - command: napari-localize-psf.widget
       display_name: QI2lab Localization

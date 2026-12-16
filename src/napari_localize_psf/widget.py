@@ -63,7 +63,6 @@ from .data import (
     layer_coordinates,
     layer_frame_interval,
     open_images,
-    prepare_image_layers,
     prepare_preview,
     source_coordinates,
 )
@@ -795,20 +794,6 @@ class LocalizationWidget(QWidget):
             return
         layer = self._layer
         self._source_error = None
-        if (
-            layer.source.path
-            and layer.source.reader_plugin == "napari-tiff"
-            and "napari_localize_psf" not in layer.metadata
-        ):
-            siblings = [
-                image
-                for image in self.viewer.layers
-                if isinstance(image, Image) and image.source.path == layer.source.path
-            ]
-            try:
-                prepare_image_layers(siblings, layer.source.path)
-            except Exception as error:
-                self._source_error = f"Could not read OME image calibration: {error}"
         labels = "".join(str(a).lower() for a in layer.axis_labels)
         if "p" in tuple(str(a).lower() for a in layer.axis_labels):
             self._source_error = "Open the OME dataset from Data to select one position."
@@ -845,9 +830,7 @@ class LocalizationWidget(QWidget):
                 dataset,
             )
             if (
-                dataset.suffix.lower() in {".zarr", ".tif", ".tiff"}
-                or "container_uri" in metadata
-                or layer.source.reader_plugin == "napari-tiff"
+                dataset.suffix.lower() in {".zarr", ".tif", ".tiff"} or "container_uri" in metadata
             ) and dataset != self._directory_source:
                 self._directory_source = dataset
                 self._config_path = None

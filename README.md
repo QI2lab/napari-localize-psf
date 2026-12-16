@@ -35,8 +35,9 @@ must be loaded separately. To disable remembering parameters, open
 **File → Preferences → QI2lab Localization → Session** and clear
 **Remember GUI parameters**.
 
-1. Load an OME-Zarr store or OME-TIFF image and check its calibration. The highest
-   resolution is selected automatically.
+1. Load an OME-Zarr store or OME-TIFF image from **Data** and check its calibration.
+   If napari’s **File → Open** asks which reader to use, choose **QI2lab Localization**.
+   Localization uses the highest resolution.
 2. In **U-FISH**, select the detection weights, threshold, and edge filtering.
    Generic and SunTag checkpoints are available as `.pth` or `.onnx`; use
    **Choose local weights** for a custom checkpoint. SunTag `.pth` is the default.

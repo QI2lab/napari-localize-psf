@@ -36,7 +36,7 @@ def test_tiff_reader_and_widget_configuration(viewer, qtbot, tmp_path):
         photometric="minisblack",
     )
     layers = open_images(viewer, str(path))
-    assert layers[0].source.reader_plugin == "napari-tiff"
+    assert layers[0].source.reader_plugin == "napari-localize-psf"
     spacing, _ = layer_calibration(layers[0], "zyx")
     np.testing.assert_allclose(spacing, (0.2, 0.1, 0.1))
     widget = LocalizationWidget(viewer)
@@ -57,6 +57,27 @@ def test_tiff_reader_and_widget_configuration(viewer, qtbot, tmp_path):
     )
     assert prepare_preview(layers[0], config)[0].shape == image.shape
     assert widget.batch_button.text() == "Copy batch command"
+
+
+def test_pyramidal_ome_tiff_reader_preserves_resolution_levels(viewer, tmp_path):
+    path = tmp_path / "pyramid.ome.tif"
+    fine = np.arange(3 * 30 * 40, dtype=np.uint16).reshape(3, 30, 40)
+    coarse = fine[:, ::2, ::2].copy()
+    with tifffile.TiffWriter(path, ome=True) as writer:
+        writer.write(
+            fine,
+            subifds=1,
+            photometric="minisblack",
+            metadata={"axes": "TYX", "PhysicalSizeY": 0.2, "PhysicalSizeX": 0.1},
+        )
+        writer.write(coarse, subfiletype=1, photometric="minisblack")
+
+    (layer,) = viewer.open(str(path), plugin="napari-localize-psf")
+    assert layer.multiscale and tuple(layer.axis_labels) == ("t", "y", "x")
+    np.testing.assert_array_equal(layer.data[0], fine)
+    np.testing.assert_array_equal(layer.data[1], coarse)
+    spacing, _ = layer_calibration(layer, "tyx")
+    np.testing.assert_allclose(spacing, (1, 0.2, 0.1))
 
 
 @pytest.mark.parametrize(
@@ -206,7 +227,8 @@ def test_store_root_opens_highest_resolution_without_xml(
 def test_npe2_manifest_instantiates_the_real_widget(viewer, qtbot):
     manifest = PluginManifest.from_distribution("napari-localize-psf")
     assert [reader.command for reader in manifest.contributions.readers] == [
-        "napari-localize-psf.ome_zarr"
+        "napari-localize-psf.ome_zarr",
+        "napari-localize-psf.ome_tiff",
     ]
     assert len(manifest.contributions.widgets) == 1
     dock, widget = viewer.window.add_plugin_dock_widget("napari-localize-psf")

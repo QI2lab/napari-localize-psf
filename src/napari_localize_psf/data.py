@@ -86,50 +86,70 @@ def fit_window_rectangles(
 
 def open_images(viewer: Viewer, path: str) -> list[Image]:
     """Open one image layer per position and channel, keeping TCZYX axes per image."""
+    return [
+        layer
+        for layer in viewer.open(path, plugin="napari-localize-psf")
+        if isinstance(layer, Image)
+    ]
+
+
+def get_ome_tiff_reader(path: str | list[str]) -> ReaderFunction | None:
+    """Connect napari File → Open to the tifffile OME reader."""
+    if isinstance(path, list):
+        if len(path) != 1:
+            return None
+        (path,) = path
     if not path.lower().endswith((".tif", ".tiff")):
-        return [
-            layer
-            for layer in viewer.open(path, plugin="napari-localize-psf")
-            if isinstance(layer, Image)
-        ]
+        return None
 
-    from localize_psf.localization_io import ome_image_positions, open_image
+    from tifffile import TiffFile
 
+    with TiffFile(path) as tif:
+        return read_ome_tiff if tif.is_ome else None
+
+
+def read_ome_tiff(path: str | list[str]) -> list[LayerData]:
+    """Adapt tifffile positions, channels and calibration to scalar napari layers."""
+    from localize_psf.localization_io import ome_image_positions, open_ome_tiff
+
+    if isinstance(path, list):
+        (path,) = path
     positions = ome_image_positions(path)
-    if len(positions) == 1 and positions[0].position is None:
-        images = [
-            layer for layer in viewer.open(path, plugin="napari-tiff") if isinstance(layer, Image)
-        ]
-        prepare_image_layers(images, path)
-        return images
-
-    images = []
+    layers = []
     for index, source in enumerate(positions):
-        data, info = open_image(source.uri, series=source.series, position=source.position)
+        levels, info = open_ome_tiff(
+            source.uri, series=source.series, position=source.position, pyramid=True
+        )
         axes = info["axes"]
+        if not set(axes) <= set("tczyx"):
+            raise ValueError("OME-TIFF must have scalar time, channel and spatial axes")
         spacing = dict(zip("zyx", info["voxel_size_zyx_um"], strict=True))
         spacing["t"] = info.get("time_scale", 1)
         origin = dict(zip("zyx", info["origin_zyx_um"], strict=True))
+        units = dict.fromkeys(info["calibrated_axes"], "µm")
+        units["t"] = info.get("time_unit")
         metadata = dict(
             input_uri=path,
             container_uri=path,
-            position_number=index,
             series=source.series,
             position=source.position,
         )
-        for values, props, _ in _position_layers(
-            [data],
-            axes,
-            tuple(spacing.get(a, 1) for a in axes),
-            tuple(origin.get(a, 0) for a in axes),
-            tuple(
-                "µm" if a in "zyx" else info.get("time_unit") if a == "t" else None for a in axes
-            ),
-            f"{Path(path).name} · Position {index}",
-            metadata,
-        ):
-            images.append(viewer.add_image(values, **props))
-    return images
+        name = Path(path).name
+        if len(positions) > 1 or source.position is not None:
+            metadata["position_number"] = index
+            name = f"{name} · Position {index}"
+        layers.extend(
+            _position_layers(
+                levels,
+                axes,
+                tuple(spacing.get(a, 1) for a in axes),
+                tuple(origin.get(a, 0) for a in axes),
+                tuple(units.get(a) for a in axes),
+                name,
+                metadata,
+            )
+        )
+    return layers
 
 
 class _TensorStoreArray:
@@ -231,14 +251,6 @@ def read_ome_zarr(path: str | list[str]) -> list[LayerData]:
         scale, translation = ome_zarr_image_transform(pyramid)
         layers.extend(_position_layers(levels, axes, scale, translation, units, name, metadata))
     return layers
-
-
-def prepare_image_layers(images: list[Image], path: str) -> None:
-    """Attach source identity to channel layers from the ordinary TIFF reader."""
-    for channel, layer in enumerate(images):
-        layer.metadata["napari_localize_psf"] = dict(
-            input_uri=path, container_uri=path, source_channel=channel, series=0
-        )
 
 
 def layer_frame_interval(layer: Image, axes: str) -> float | None:

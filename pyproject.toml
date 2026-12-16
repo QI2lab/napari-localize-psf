@@ -37,14 +37,12 @@ napari-localize-psf = "napari_localize_psf:napari.yaml"
 [dependency-groups]
 app = [
     "napari[all]>=0.10.0",
-    "napari-tiff>=0.1.6",
 ]
 dev = ["ruff>=0.16"]
 test = [
     "laptrack[joblib]>=0.17.1; python_version < '3.15'",
     "localize-psf",
     "napari[pyqt6]>=0.10.0",
-    "napari-tiff>=0.1.6",
     "npe2>=0.10.2",
     "qtpy>=2.4",
     "pytest>=9",

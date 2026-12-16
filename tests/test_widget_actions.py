@@ -198,7 +198,7 @@ def test_real_tiff_dialog_reads_through_upstream_reader(viewer, qtbot, tmp_path,
     select_real_file(path, widget)
     widget._choose_tiff()
     assert len(viewer.layers) == 1
-    assert viewer.layers[0].source.reader_plugin == "napari-tiff"
+    assert viewer.layers[0].source.reader_plugin == "napari-localize-psf"
     assert Path(widget.path.text()) == path
     for control in (widget.output, widget.results_path, widget.tracking_path):
         assert control.text() == str(tmp_path)
