@@ -56,7 +56,8 @@ must be loaded separately. To disable remembering parameters, open
    dimensionality keeps the preview detections and requires a new fit preview.
 4. Save the JSON settings and select **Copy batch command** to run localization
    from your terminal. Detection weights, Gaussian model and calibrated tilt
-   are preserved in JSON for the upstream batch runner.
+   are preserved in JSON for the upstream batch runner. The batch writes the
+   U-FISH detections to `centroids.parquet` and fits to `localizations.parquet`.
 5. Load completed localizations in **Batch results** to overlay them on the image.
 
 For multiple positions, choose one image in **Data** to tune the settings and
@@ -89,9 +90,23 @@ a full run replaces the previous saved tracking results beside the localizations
 
 With **Trackpy**, enable **Correct drift** in **Tune** to apply Trackpy's
 drift correction in previews and full tracking runs. Trackpy estimates drift
-from the linked tracks in each channel and position. Track overlays, saved
-trajectories, and motion analyses use corrected positions. The `*_raw` columns
-in the tracks preserve the original positions in pixels and micrometers.
+from the linked tracks in each channel and position. Track overlays use the
+corrected positions. Each full run writes these files beside the localizations.
+
+| Output | Files |
+| --- | --- |
+| Raw trajectories and motion analyses | `tracks.parquet`, `step_sizes.parquet`, `step_size_distributions.parquet`, `msd_individual.parquet`, `msd_ensemble.parquet`, `tracking_analysis.pdf` |
+| Corrected trajectories and motion analyses | `drift_corrected_tracks.parquet` and the same analysis filenames with a `drift_corrected_` prefix |
+| Drift estimates and settings | `drift.parquet` and `tracking.json` |
+| Drift diagnostics | `drift_diagnostics.pdf` with Trackpy's raw and corrected position clouds and the estimated drift by frame |
+
+The raw outputs are always saved. Correction files are saved when **Correct
+drift** is enabled. `drift.parquet` holds the exact cumulative offsets in µm by
+channel and source frame. To reproduce the correction, use the saved position
+columns from `tracking.json`, select one channel at a time, and pass its drift
+table indexed by `frame` to `trackpy.subtract_drift`. Skip channels with no saved
+estimates. The `*_raw` columns of the corrected tracks also retain the original
+pixel and micrometer positions.
 
 Use **Display** to limit trajectories to **± frames** around napari's current
 timepoint. Turn the limit off to see their full duration. To restrict localization

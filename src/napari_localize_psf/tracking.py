@@ -351,6 +351,77 @@ def write_analysis_pdf(
                         figure.clear()
 
 
+def write_drift_diagnostics_pdf(
+    raw_tracks: pd.DataFrame,
+    corrected_tracks: pd.DataFrame,
+    drift_by_channel: dict[int, pd.DataFrame],
+    path: Path,
+    *,
+    spatial_axes: str,
+    cancelled: Event | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> None:
+    """Plot Trackpy position clouds and cumulative drift in µm, one page per channel."""
+    import trackpy as tp
+    from matplotlib.backends.backend_pdf import PdfPages
+    from matplotlib.figure import Figure
+
+    xyz = spatial_axes[::-1]
+    columns = [f"{axis}um" for axis in xyz]
+    volumetric = len(xyz) == 3
+    channels = sorted(raw_tracks["channel"].unique())
+    with PdfPages(path, metadata={"Title": "Trackpy drift diagnostics"}) as pdf:
+        for channel in channels or [None]:
+            if cancelled is not None and cancelled.is_set():
+                raise CancelledError("Tracking report cancelled")
+            if progress is not None:
+                progress("Writing PDF: Trackpy drift diagnostics")
+            figure = Figure(figsize=(13, 4.7), layout="constrained")
+            try:
+                if channel is not None:
+                    figure.suptitle(f"Channel {channel}")
+                before = figure.add_subplot(131, projection="3d" if volumetric else None)
+                after = figure.add_subplot(132, projection="3d" if volumetric else None)
+                for axis, tracks, title in zip(
+                    (before, after),
+                    (raw_tracks, corrected_tracks),
+                    ("Raw position cloud", "Drift-corrected position cloud"),
+                    strict=True,
+                ):
+                    rows = tracks.loc[tracks["channel"] == channel]
+                    if not rows.empty:
+                        # scatter3d delegates to scatter but checks pyplot's current axis.
+                        tp.scatter(
+                            rows,
+                            ax=axis,
+                            mpp=1,
+                            pos_columns=columns,
+                            plot_style=dict(markersize=2, alpha=0.35, rasterized=True),
+                        )
+                    axis.set_title(title)
+                    axis.set(**{f"{a}label": f"{a.upper()} (µm)" for a in xyz})
+                for component in xyz:
+                    first = getattr(before, f"get_{component}lim")()
+                    second = getattr(after, f"get_{component}lim")()
+                    shared = sorted(
+                        (min(*first, *second), max(*first, *second)), reverse=first[0] > first[1]
+                    )
+                    for axis in (before, after):
+                        axis.set(**{f"{component}lim": shared})
+                curve = figure.add_subplot(133)
+                estimate = drift_by_channel.get(channel) if channel is not None else None
+                if estimate is not None:
+                    estimate[columns].set_axis(list(xyz.upper()), axis="columns").plot(ax=curve)
+                else:
+                    curve.text(
+                        0.5, 0.5, "No drift estimate", ha="center", transform=curve.transAxes
+                    )
+                curve.set(title="Estimated ensemble drift", xlabel="Frame", ylabel="Drift (µm)")
+                pdf.savefig(figure, dpi=200)
+            finally:
+                figure.clear()
+
+
 def link_localizations(
     path: str | Path,
     *,
@@ -398,9 +469,10 @@ def link_localizations(
     Trackpy rescales the stop so the smallest selected radius reaches this µm
     threshold first. No subnet-size limits or linking algorithms are overridden.
     ``drift_correction`` uses Trackpy to estimate and subtract per-channel
-    drift from the retained tracks in the linking axes. Track coordinates and
-    analyses use the corrected positions. ``*_raw`` columns keep the original
-    pixel and micrometer coordinates.
+    drift from the retained tracks in the linking axes. Return corrected
+    coordinates with original pixel and micrometer positions in ``*_raw``
+    columns. Full runs save the raw and corrected tracks and analyses, Trackpy's
+    exact per-frame drift estimates, and a drift diagnostics PDF.
 
     LapTrack uses its default squared-Euclidean metrics on physical XY or ZYX.
     Both cost cutoffs are ``max_distance_um**2``, without scaling for elapsed
@@ -574,11 +646,17 @@ def link_localizations(
     if len(tracks):
         tracks = tp.filter_stubs(tracks, threshold=min_length).reset_index(drop=True)
     tracks["particle"] = tracks["particle"].astype("int64")
-    drift_subtracted = False
+    raw_tracks = tracks.sort_values(["particle", "frame"], kind="stable").reset_index(drop=True)
+    tracks = raw_tracks
+    drift_smoothing = 0
+    drift_by_channel: dict[int, pd.DataFrame] = {}
     if drift_correction:
-        for column in ("z", "y", "x", "zum", "yum", "xum"):
-            tracks[f"{column}_raw"] = tracks[column]
-        tracks = tracks.astype(dict.fromkeys(position_columns, "float64"))
+        tracks = raw_tracks.assign(
+            **{
+                f"{column}_raw": raw_tracks[column]
+                for column in ("z", "y", "x", "zum", "yum", "xum")
+            }
+        ).astype(dict.fromkeys(position_columns, "float64"))
         pixel_columns = list(spatial_axes)
         origin = np.asarray(metadata["origin_zyx_um"])[-len(spatial_axes) :]
         spacing = np.asarray(metadata["voxel_size_zyx_um"])[-len(spatial_axes) :]
@@ -588,17 +666,20 @@ def link_localizations(
                 raise CancelledError("Tracking cancelled")
             if progress is not None:
                 progress(f"Correcting drift in channel {channel_id}")
-            drift = tp.compute_drift(rows, pos_columns=position_columns)
+            drift = tp.compute_drift(rows, smoothing=drift_smoothing, pos_columns=position_columns)
             if not drift.empty:
-                drift_subtracted = True
+                drift_by_channel[int(channel_id)] = drift
                 rows = tp.subtract_drift(rows, drift).reset_index(drop=True)
                 rows[pixel_columns] = (rows[position_columns].to_numpy() - origin) / spacing
             corrected_channels.append(rows)
         if corrected_channels:
-            tracks = pd.concat(corrected_channels, ignore_index=True)
-    tracks = tracks.sort_values(["particle", "frame"], kind="stable").reset_index(drop=True)
+            tracks = (
+                pd.concat(corrected_channels, ignore_index=True)
+                .sort_values(["particle", "frame"], kind="stable")
+                .reset_index(drop=True)
+            )
     settings = dict(
-        schema_version=2,
+        schema_version=3,
         tracker=tracker,
         tracker_version=tp.__version__ if tracker == "trackpy" else version("laptrack"),
         package_versions={
@@ -624,7 +705,7 @@ def link_localizations(
             adaptive_stop_um=adaptive_stop_um,
             adaptive_step=adaptive_step,
             drift_correction=drift_correction,
-            drift_subtracted=drift_subtracted,
+            drift_subtracted=bool(drift_by_channel),
         )
     else:
         settings.update(
@@ -645,7 +726,7 @@ def link_localizations(
 
         step_components = "ryx" if dimensions == "2d" else "rzyx"
         analyses = analyze_tracks(
-            tracks, frame_interval_s=frame_interval_s, cancelled=cancelled, progress=progress
+            raw_tracks, frame_interval_s=frame_interval_s, cancelled=cancelled, progress=progress
         )
         settings["analysis"] = dict(
             schema_version=1,
@@ -662,16 +743,60 @@ def link_localizations(
             position_unit="micrometer",
             msd_unit="micrometer**2",
             frame_interval_s=frame_interval_s,
-            drift_subtracted=drift_subtracted,
+            drift_subtracted=False,
             msd_min_observations=2,
             motion_coordinate_dtype="float64",
             report_pages_per_channel=len(step_components) + 2,
             report_msd_component="r",
         )
+        tables = {"tracks.parquet": raw_tracks, **analyses}
+        reports = {settings["analysis"]["report_file"]: analyses}
+        corrected_filenames = {name: f"drift_corrected_{name}" for name in analyses}
+        corrected_tracks_file = "drift_corrected_tracks.parquet"
+        corrected_report = "drift_corrected_tracking_analysis.pdf"
+        drift_file, diagnostics_file = "drift.parquet", "drift_diagnostics.pdf"
+        if drift_correction:
+            corrected_analyses = analyze_tracks(
+                tracks, frame_interval_s=frame_interval_s, cancelled=cancelled, progress=progress
+            )
+            drift_types = {
+                "channel": "int64",
+                "frame": "int64",
+                **dict.fromkeys(position_columns, "float64"),
+            }
+            drift_frames = [
+                estimate.reset_index().assign(channel=channel_id)
+                for channel_id, estimate in drift_by_channel.items()
+            ]
+            drift = (
+                pd.concat(drift_frames, ignore_index=True)[list(drift_types)]
+                if drift_frames
+                else pd.DataFrame(columns=list(drift_types))
+            ).astype(drift_types)
+            tables.update({corrected_tracks_file: tracks, drift_file: drift})
+            tables.update(
+                {corrected_filenames[name]: data for name, data in corrected_analyses.items()}
+            )
+            reports[corrected_report] = corrected_analyses
+            settings["drift"] = dict(
+                file=drift_file,
+                diagnostics_file=diagnostics_file,
+                tracks_file=corrected_tracks_file,
+                position_columns=position_columns,
+                position_unit="micrometer",
+                smoothing=drift_smoothing,
+                channels_with_estimates=list(drift_by_channel),
+                analysis={
+                    **settings["analysis"],
+                    "files": list(corrected_filenames.values()),
+                    "report_file": corrected_report,
+                    "drift_subtracted": bool(drift_by_channel),
+                },
+            )
         encoded = json.dumps(metadata, indent=2).encode("utf-8")
         with TemporaryDirectory(prefix=".tracking-", dir=source.parent) as staging:
             directory = Path(staging)
-            for name, frame in {"tracks.parquet": tracks, **analyses}.items():
+            for name, frame in tables.items():
                 if progress is not None:
                     progress(f"Saving {name}")
                 if cancelled is not None and cancelled.is_set():
@@ -684,17 +809,40 @@ def link_localizations(
                     }
                 )
                 pq.write_table(table, directory / name)
-            write_analysis_pdf(
-                analyses,
-                directory / settings["analysis"]["report_file"],
-                step_components=step_components,
-                frame_interval_s=frame_interval_s,
-                cancelled=cancelled,
-                progress=progress,
-            )
-            (directory / "tracking.json").write_bytes(encoded)
+            for name, report_tables in reports.items():
+                write_analysis_pdf(
+                    report_tables,
+                    directory / name,
+                    step_components=step_components,
+                    frame_interval_s=frame_interval_s,
+                    cancelled=cancelled,
+                    progress=progress,
+                )
+            if drift_correction:
+                write_drift_diagnostics_pdf(
+                    raw_tracks,
+                    tracks,
+                    drift_by_channel,
+                    directory / diagnostics_file,
+                    spatial_axes=spatial_axes,
+                    cancelled=cancelled,
+                    progress=progress,
+                )
+            manifest = directory / "tracking.json"
+            manifest.write_bytes(encoded)
             if cancelled is not None and cancelled.is_set():
                 raise CancelledError("Tracking cancelled")
             for staged in directory.iterdir():
-                staged.replace(source.with_name(staged.name))
+                if staged != manifest:
+                    staged.replace(source.with_name(staged.name))
+            if not drift_correction:
+                for name in (
+                    drift_file,
+                    diagnostics_file,
+                    corrected_tracks_file,
+                    corrected_report,
+                    *corrected_filenames.values(),
+                ):
+                    source.with_name(name).unlink(missing_ok=True)
+            manifest.replace(source.with_name(manifest.name))
     return tracks, metadata

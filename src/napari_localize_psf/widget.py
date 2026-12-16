@@ -682,10 +682,9 @@ class LocalizationWidget(QWidget):
         note = QLabel(
             "Run the Tune settings over every saved frame in the selected channel(s) and each "
             "position folder. Previews and saved overlays use the selected image in Data. "
-            "Tracking runs here on a background CPU worker. Save tracks.parquet, "
-            "tracking.json, step distributions and individual/ensemble MSD Parquet "
-            "analyses and tracking_analysis.pdf beside the localizations, then overlay trajectories on "
-            "the full image. Use the Tracks layer's head/tail controls to change visibility."
+            "Save raw tracks and motion summaries beside the localizations. With Trackpy drift "
+            "correction enabled, also save corrected tracks and summaries, drift estimates, and "
+            "a diagnostics PDF. The Tracks layer shows the corrected tracks when available."
         )
         note.setWordWrap(True)
         form.addRow(note)
@@ -1462,12 +1461,14 @@ class LocalizationWidget(QWidget):
             if scope == "saved":
                 import json
 
-                tracks = pd.read_parquet(path.with_name("tracks.parquet"))
                 metadata = json.loads(path.with_name("tracking.json").read_text(encoding="utf-8"))
-                if metadata.get("tracking", {}).get("schema_version") not in {1, 2}:
+                saved_settings = metadata.get("tracking", {})
+                if saved_settings.get("schema_version") not in {1, 2, 3}:
                     raise ValueError("Unsupported tracking settings version")
-                if metadata["tracking"].get("tracker", "trackpy") not in {"trackpy", "laptrack"}:
+                if saved_settings.get("tracker", "trackpy") not in {"trackpy", "laptrack"}:
                     raise ValueError("Unsupported tracking package in saved results")
+                tracks_file = saved_settings.get("drift", {}).get("tracks_file", "tracks.parquet")
+                tracks = pd.read_parquet(path.with_name(tracks_file))
                 if not {"particle", "frame", "channel", "z", "y", "x"} <= set(tracks.columns):
                     raise ValueError(
                         "Select a saved tracking result with particle, frame and positions"
@@ -1725,9 +1726,7 @@ class LocalizationWidget(QWidget):
                 if "positions_processed" in metadata:
                     text += f" Saved tracks and analyses in {metadata['positions_processed']} position folders."
                 else:
-                    text += (
-                        f" Saved tracks, analyses and tracking_analysis.pdf in {Path(path).parent}."
-                    )
+                    text += f" Saved tracking outputs in {Path(path).parent}."
             target = (
                 self.tracking_preview_status
                 if self._job_kind == "Tracking preview"

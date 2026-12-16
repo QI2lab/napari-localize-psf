@@ -10,6 +10,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import trackpy as tp
 from pypdf import PdfReader
 from tracking_truth import particle_memberships
 
@@ -60,8 +61,16 @@ def test_trackpy_removes_known_drift_in_each_channel(localizations, localization
     tracks, metadata = link_localizations(path, **settings, drift_correction=True, save=True)
     assert particle_memberships(tracks) == localization_memberships[1]
     assert metadata["tracking"]["drift_correction"] is True
-    assert metadata["tracking"]["analysis"]["drift_subtracted"] is True
-    pd.testing.assert_frame_equal(pd.read_parquet(path.with_name("tracks.parquet")), tracks)
+    analysis = metadata["tracking"]["analysis"]
+    assert analysis["drift_subtracted"] is False
+    saved_drift = metadata["tracking"]["drift"]
+    assert saved_drift["analysis"]["drift_subtracted"] is True
+    assert saved_drift["smoothing"] == 0
+    assert saved_drift["position_unit"] == "micrometer"
+    pd.testing.assert_frame_equal(pd.read_parquet(path.with_name("tracks.parquet")), raw)
+    pd.testing.assert_frame_equal(
+        pd.read_parquet(path.with_name(saved_drift["tracks_file"])), tracks
+    )
     for index, axis in enumerate("zyx"):
         physical = f"{axis}um"
         np.testing.assert_array_equal(tracks[f"{axis}_raw"], raw[axis])
@@ -75,15 +84,56 @@ def test_trackpy_removes_known_drift_in_each_channel(localizations, localization
         np.testing.assert_allclose(
             tracks[axis], (initial - config.origin_zyx_um[index]) / config.voxel_size_zyx_um[index]
         )
-    steps = pd.read_parquet(path.with_name("step_sizes.parquet"))
+    drift = pd.read_parquet(path.with_name(saved_drift["file"]))
+    columns = saved_drift["position_columns"]
+    for channel_id, offsets in drift.groupby("channel"):
+        offsets = offsets.set_index("frame")[columns]
+        expected = offsets.index.to_numpy()[:, None] * (1 if channel_id == 0 else -1)
+        np.testing.assert_array_equal(offsets.index, [1, 2, 3, 4])
+        np.testing.assert_allclose(offsets["xum"], expected[:, 0] * 0.1)
+        rows = raw.loc[raw["channel"] == channel_id].astype(dict.fromkeys(columns, "float64"))
+        replayed = tp.subtract_drift(rows, offsets)
+        corrected = tracks.loc[tracks["channel"] == channel_id].set_index(["frame", "particle"])
+        pd.testing.assert_frame_equal(
+            replayed[columns].sort_index(), corrected[columns].sort_index()
+        )
+
+    raw_steps = pd.read_parquet(path.with_name("step_sizes.parquet"))
+    np.testing.assert_allclose(raw_steps["dx_um"].abs(), 0.1)
+    steps = pd.read_parquet(path.with_name("drift_corrected_step_sizes.parquet"))
     step_columns = ["dy_um", "dx_um"] if config.fit_model == "2d" else ["dz_um", "dy_um", "dx_um"]
     np.testing.assert_allclose(steps[step_columns], 0, atol=1e-12)
+    for result in (analysis, saved_drift["analysis"]):
+        assert all(path.with_name(name).is_file() for name in result["files"])
+        report = PdfReader(path.with_name(result["report_file"]))
+        assert len(report.pages) == 2 * result["report_pages_per_channel"]
+        titles = [page.extract_text() for page in report.pages]
+        assert any("Step-size distribution: z" in title for title in titles) == (
+            config.fit_model == "3d"
+        )
+    diagnostics = PdfReader(path.with_name(saved_drift["diagnostics_file"]))
+    assert len(diagnostics.pages) == 2
+    for channel_id, page in enumerate(diagnostics.pages):
+        text = page.extract_text()
+        assert f"Channel {channel_id}" in text
+        assert "Raw position cloud" in text
+        assert "Drift-corrected position cloud" in text
+        assert "Estimated ensemble drift" in text
 
     one_frame, metadata = link_localizations(
-        path, first_frame=1, last_frame=1, min_length=1, drift_correction=True
+        path, first_frame=1, last_frame=1, min_length=1, drift_correction=True, save=True
     )
     assert metadata["tracking"]["drift_subtracted"] is False
     np.testing.assert_array_equal(one_frame["xum"], one_frame["xum_raw"])
+    assert pd.read_parquet(path.with_name(saved_drift["file"])).empty
+    empty_diagnostics = PdfReader(path.with_name(saved_drift["diagnostics_file"]))
+    assert "No drift estimate" in empty_diagnostics.pages[0].extract_text()
+
+    _, metadata = link_localizations(path, **settings, save=True)
+    assert "drift" not in metadata["tracking"]
+    assert not path.with_name(saved_drift["file"]).exists()
+    assert not path.with_name(saved_drift["tracks_file"]).exists()
+    pd.testing.assert_frame_equal(pd.read_parquet(path.with_name("tracks.parquet")), raw)
 
 
 @pytest.mark.parametrize("localizations", ["2d", "3d"], indirect=True)

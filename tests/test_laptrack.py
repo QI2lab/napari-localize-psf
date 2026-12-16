@@ -65,7 +65,7 @@ def test_laptrack_normalizes_serial_and_parallel_tracks(
     )
     settings = metadata["tracking"]
     assert settings["dimensions"] == config.fit_model
-    assert settings["schema_version"] == 2
+    assert settings["schema_version"] == 3
     assert settings["tracker"] == "laptrack" and settings["tracker_version"]
     assert settings["package_versions"]["laptrack_commit"]
     assert settings["package_versions"]["joblib"]

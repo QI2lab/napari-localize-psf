@@ -136,11 +136,12 @@ def test_ome_positions_preview_and_track_independently(
     assert "2 position folders" in widget.tracking_status.text()
     for index in range(2):
         output = position_output_dir(root, index)
-        tracks = pq.read_table(output / "tracks.parquet").to_pandas()
+        raw = pq.read_table(output / "tracks.parquet").to_pandas()
+        tracks = pq.read_table(output / "drift_corrected_tracks.parquet").to_pandas()
         np.testing.assert_allclose(tracks["xum"], -2.0)
-        np.testing.assert_allclose(tracks["xum_raw"], -2.0 + 0.1 * tracks["frame"])
+        np.testing.assert_allclose(raw["xum"], -2.0 + 0.1 * raw["frame"])
         settings = json.loads((output / "tracking.json").read_text())["tracking"]
-        assert settings["analysis"]["drift_subtracted"]
+        assert settings["drift"]["analysis"]["drift_subtracted"]
     assert [layer.name for layer in viewer.layers if layer.name.startswith("Tracks:")] == [
         f"Tracks: {selected_layer.name}"
     ]

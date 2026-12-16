@@ -4,6 +4,7 @@ import json
 import sys
 
 import numpy as np
+import pandas as pd
 import pytest
 from napari.layers import Tracks
 from napari.utils.transforms import Affine
@@ -92,7 +93,8 @@ def test_widget_tunes_executes_saves_and_reloads_tracks(viewer, qtbot, localizat
     assert saved["tracking"]["adaptive_stop_um"] == 0.1
     assert saved["tracking"]["adaptive_step"] == 0.99
     assert saved["tracking"]["drift_correction"]
-    assert saved["tracking"]["analysis"]["drift_subtracted"]
+    assert saved["tracking"]["drift"]["analysis"]["drift_subtracted"]
+    assert path.with_name(saved["tracking"]["drift"]["diagnostics_file"]).is_file()
     for name in saved["tracking"]["analysis"]["files"]:
         assert path.with_name(name).is_file()
     assert path.with_name(saved["tracking"]["analysis"]["report_file"]).is_file()
@@ -120,12 +122,15 @@ def test_widget_tunes_executes_saves_and_reloads_tracks(viewer, qtbot, localizat
     del saved["tracking"]["adaptive_step"]
     del saved["tracking"]["drift_correction"]
     del saved["tracking"]["drift_subtracted"]
+    del saved["tracking"]["drift"]
     path.with_name("tracking.json").write_text(json.dumps(saved), encoding="utf-8")
     widget.tracking_load_button.click()
     qtbot.waitUntil(lambda: not widget._busy, timeout=10000)
     assert widget.tracking_adaptive_step.value() == 0.95
     assert widget.tracking_package.currentText() == "Trackpy"
     assert not widget.tracking_drift_correction.isChecked()
+    raw_tracks = pd.read_parquet(path.with_name("tracks.parquet"))
+    np.testing.assert_array_equal(viewer.layers["Tracks: counts"].features["x"], raw_tracks["x"])
     before = path.with_name("tracks.parquet").read_bytes()
     widget.tracking_min_length.setValue(100)
     widget.tracking_preview_button.click()
