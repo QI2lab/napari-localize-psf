@@ -7,6 +7,13 @@ contributions:
     - id: napari-localize-psf.widget
       title: Configure spot localization
       python_name: napari_localize_psf.widget:LocalizationWidget
+    - id: napari-localize-psf.ome_zarr
+      title: Open OME-Zarr
+      python_name: napari_localize_psf.data:get_ome_zarr_reader
+  readers:
+    - command: napari-localize-psf.ome_zarr
+      filename_patterns: ['*.zarr']
+      accepts_directories: true
   widgets:
     - command: napari-localize-psf.widget
       display_name: QI2lab Localization
@@ -545,6 +552,10 @@ contributions:
           title: Last image source channel
           type: integer
           default: 0
+        source_position:
+          title: Last source position
+          type: integer
+          default: -1
         layer_name:
           title: Last image layer
           type: string

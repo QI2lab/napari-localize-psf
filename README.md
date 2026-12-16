@@ -58,6 +58,15 @@ must be loaded separately. To disable remembering parameters, open
    are preserved in JSON for the upstream batch runner.
 5. Load completed localizations in **Batch results** to overlay them on the image.
 
+For multiple positions, choose one image in **Data** to tune the settings and
+preview localization or tracking. Open the root of a Bio-Formats OME-Zarr
+collection, or open an OME-TIFF with multiple series or a leading position axis
+using **Choose TIFF**. The copied batch command uses each position’s stored
+calibration and writes the results to `position_000`, `position_001`, and so on.
+Point **Batch results** and **Tracking** at the output directory. **Track all
+frames and save** processes every position folder with the same settings. Preview
+and **Load saved tracks** use the position selected in **Data**.
+
 After **Preview U-FISH priors**, cyan **U-FISH fit windows** show the XY fitting
 box around each centroid at its Z plane. Adjust **Fit ROI X/Y (µm)** in **Fits**
 to resize these boxes immediately. Outlines follow the actual fitting pixels,

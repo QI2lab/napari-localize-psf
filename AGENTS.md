@@ -27,6 +27,7 @@
   the NVIDIA driver is the host prerequisite. Never fall back to system CUDA.
 - Reuse upstream readers, U-FISH, PSF models, ROI utilities, bounds validation,
   GPUfit orchestration, and uncertainty calculations. Do not duplicate algorithms.
+- Load OME-Zarr through yaozarrs and TensorStore.
 - Add only unit and integration tests, executing real production code without
   mocks, stubs, spies, replacement modules, or fake GPU backends. Simulated input
   data are allowed; reuse production models to generate them.

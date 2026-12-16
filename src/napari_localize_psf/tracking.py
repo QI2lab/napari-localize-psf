@@ -368,6 +368,8 @@ def link_localizations(
     gap_closing_missing_frames: int = 1,
     workers: int = 1,
     input_uri: str = "",
+    series: int | None = None,
+    position: int | None = None,
     save: bool = False,
     frame_interval_s: float | None = None,
     cancelled: Event | None = None,
@@ -409,7 +411,7 @@ def link_localizations(
     import trackpy as tp
     from localize_psf.localization_io import to_trackpy_dataframe
 
-    from .config import LocalizationConfig
+    from .config import LocalizationConfig, matches_source
     from .runtime import package_versions
 
     if tracker not in {"trackpy", "laptrack"}:
@@ -469,14 +471,8 @@ def link_localizations(
     LocalizationConfig.model_validate_json(
         json.dumps({key: metadata[key] for key in ("voxel_size_zyx_um", "origin_zyx_um")})
     )
-    saved_uri = metadata.get("input_uri", "")
-    if input_uri and saved_uri:
-        uris = {
-            uri.rstrip("/") if "://" in uri else str(Path(uri).resolve())
-            for uri in (input_uri, saved_uri)
-        }
-        if len(uris) != 1:
-            raise ValueError("Select the localizations' matching input image in Data")
+    if not matches_source(metadata, input_uri, series, position):
+        raise ValueError("Select the localizations' matching input image and position in Data")
     filters = [
         (name, operator, value)
         for name, operator, value in (

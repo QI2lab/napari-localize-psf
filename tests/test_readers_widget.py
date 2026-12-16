@@ -92,7 +92,7 @@ def test_ome_zarr_reader_multichannel_calibration(viewer, qtbot, tmp_path, store
     selected_group = group or "1"
     layers = open_images(viewer, opened)
     assert len(layers) == (2 if group else 4)
-    assert layers[-1].source.reader_plugin == "napari-ome-zarr"
+    assert layers[-1].source.reader_plugin == "napari-localize-psf"
     spacing, origin = layer_calibration(layers[-1], "zyx")
     np.testing.assert_allclose(spacing, (0.2, 0.1, 0.1))
     np.testing.assert_allclose(origin, positions[selected_group])
@@ -100,10 +100,11 @@ def test_ome_zarr_reader_multichannel_calibration(viewer, qtbot, tmp_path, store
         "input_uri": str(path / selected_group),
         "container_uri": opened,
         "source_channel": 1,
+        **({"position_number": 1} if not group else {}),
     }
     # The same metadata adapter must also cover images opened through File > Open.
     viewer.layers.clear()
-    native = viewer.open(opened, plugin="napari-ome-zarr")
+    native = viewer.open(opened, plugin="napari-localize-psf")
     placement = Affine(translate=(10, 20, 30))
     native[-1].affine = placement
     widget = LocalizationWidget(viewer)
@@ -169,7 +170,7 @@ def test_store_root_opens_highest_resolution_without_xml(
     assert widget.layers.count() == 2 * positions, widget.status.text()
     widget.layers.setCurrentIndex(widget.layers.count() - 1)
     source = widget.layers.currentData()
-    assert source.source.reader_plugin == "napari-ome-zarr"
+    assert source.source.reader_plugin == "napari-localize-psf"
     assert source.multiscale and source.data[0].shape == (2, 7, 19, 21)
     config = widget.current_config()
     assert config.input_uri == str(path / str(positions - 1))
@@ -189,13 +190,14 @@ def test_store_root_opens_highest_resolution_without_xml(
     widget.output.setText(str(output))
     widget._copy_batch_command()
     command = widget.command_view.toPlainText()
-    batch_input = path if positions == 1 else path / str(positions - 1)
+    batch_input = path
     if sys.platform == "win32":
         quoted_input = "'" + str(batch_input).replace("'", "''") + "'"
         assert f"{quoted_input} '--metadata' " in command
     else:
         assert shlex.split(command)[3] == str(batch_input)
     assert command == QApplication.clipboard().text()
+    assert ("--all-positions" in command) == (positions > 1)
     assert LocalizationConfig.load(settings).input_uri == config.input_uri
     assert set(tmp_path.iterdir()) == {path, settings}
     assert not output.exists() and not widget._busy
@@ -203,7 +205,9 @@ def test_store_root_opens_highest_resolution_without_xml(
 
 def test_npe2_manifest_instantiates_the_real_widget(viewer, qtbot):
     manifest = PluginManifest.from_distribution("napari-localize-psf")
-    assert not manifest.contributions.readers
+    assert [reader.command for reader in manifest.contributions.readers] == [
+        "napari-localize-psf.ome_zarr"
+    ]
     assert len(manifest.contributions.widgets) == 1
     dock, widget = viewer.window.add_plugin_dock_widget("napari-localize-psf")
     assert isinstance(widget, LocalizationWidget)
