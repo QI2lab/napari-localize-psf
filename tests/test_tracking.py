@@ -89,9 +89,21 @@ def test_adaptive_parameters_link_a_crowded_localization_table(localizations, di
     assert not path.with_name("tracking.json").exists()
 
 
-@pytest.mark.parametrize("frame_interval_s", [None, 0.02])
-def test_frame_selection_minimum_length_empty_and_saved_results(localizations, frame_interval_s):
+@pytest.mark.parametrize(
+    "fit_model, frame_interval_s, step_components",
+    [("3d", None, "rzyx"), ("3d", 0.02, "rzyx"), ("2d", 0.02, "ryx")],
+)
+def test_frame_selection_minimum_length_empty_and_saved_results(
+    localizations, fit_model, frame_interval_s, step_components
+):
     path, config = localizations
+    if fit_model == "2d":
+        table = pq.read_table(path)
+        saved = json.loads(table.schema.metadata[b"localize_psf"])
+        saved["metadata"]["fit_model"] = fit_model
+        pq.write_table(
+            table.replace_schema_metadata({b"localize_psf": json.dumps(saved).encode()}), path
+        )
     preview, metadata = link_localizations(
         path,
         search_range_um=(0.3, 0.3, 0.3),
@@ -109,6 +121,7 @@ def test_frame_selection_minimum_length_empty_and_saved_results(localizations, f
     tracks, metadata = link_localizations(
         path,
         search_range_um=(0.3, 0.3, 0.3),
+        dimensions="2d",
         memory=1,
         channel=1,
         min_length=2,
@@ -124,10 +137,10 @@ def test_frame_selection_minimum_length_empty_and_saved_results(localizations, f
     analysis = metadata["tracking"]["analysis"]
     assert len(analysis["files"]) == 4
     reader = PdfReader(path.with_name(analysis["report_file"]))
-    assert len(reader.pages) == 6
+    assert len(reader.pages) == analysis["report_pages_per_channel"] == len(step_components) + 2
     page_index = 0
     for kind in ("Step-size distribution", "Ensemble MSD", "Individual MSDs"):
-        for component in "rzyx" if kind == "Step-size distribution" else "r":
+        for component in step_components if kind == "Step-size distribution" else "r":
             title = (
                 f"{kind}: {component} (channel 1)"
                 if kind == "Step-size distribution"

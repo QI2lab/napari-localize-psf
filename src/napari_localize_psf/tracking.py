@@ -227,15 +227,16 @@ def write_analysis_pdf(
     analyses: dict[str, pd.DataFrame],
     path: str | Path,
     *,
+    step_components: str = "rzyx",
     frame_interval_s: float | None = None,
     cancelled: Event | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> None:
     """Plot saved analysis values, one titled/labeled axes per PDF page.
 
-    Each channel has six pages: r/Z/Y/X marginals, total ensemble MSD and all
-    individual total MSD curves on one axes. All step pages share
-    the exported bin edges and identical x/y limits across channels. Step
+    Each channel has one page per step component (r/Z/Y/X for 3D fits, r/Y/X
+    for 2D fits), followed by total ensemble MSD and individual total MSD.
+    Step plots share exported bin edges and limits across channels. Step
     probabilities are unitless. Distances use µm, squared displacements µm²,
     and lag times seconds when calibrated.
     Empty results produce labeled empty plots. No legends or narrative text
@@ -246,6 +247,7 @@ def write_analysis_pdf(
     from matplotlib.figure import Figure
 
     distributions = analyses["step_size_distributions.parquet"]
+    distributions = distributions.loc[distributions["component"].isin(list(step_components))]
     individual = analyses["msd_individual.parquet"]
     ensemble = analyses["msd_ensemble.parquet"]
     channels = sorted(
@@ -275,7 +277,7 @@ def write_analysis_pdf(
                     if channel is not None
                     else table.iloc[:0]
                 )
-                for component in "rzyx" if kind == "Step-size distribution" else "r":
+                for component in step_components if kind == "Step-size distribution" else "r":
                     title = (
                         f"{kind}: {component}{suffix}"
                         if kind == "Step-size distribution"
@@ -607,6 +609,7 @@ def link_localizations(
     if save:
         import pyarrow as pa
 
+        step_components = "ryx" if metadata.get("fit_model") == "2d" else "rzyx"
         analyses = analyze_tracks(
             tracks, frame_interval_s=frame_interval_s, cancelled=cancelled, progress=progress
         )
@@ -628,7 +631,7 @@ def link_localizations(
             drift_subtracted=False,
             msd_min_observations=2,
             motion_coordinate_dtype="float64",
-            report_pages_per_channel=6,
+            report_pages_per_channel=len(step_components) + 2,
             report_msd_component="r",
         )
         encoded = json.dumps(metadata, indent=2).encode("utf-8")
@@ -650,6 +653,7 @@ def link_localizations(
             write_analysis_pdf(
                 analyses,
                 directory / settings["analysis"]["report_file"],
+                step_components=step_components,
                 frame_interval_s=frame_interval_s,
                 cancelled=cancelled,
                 progress=progress,
