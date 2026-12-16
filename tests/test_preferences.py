@@ -216,8 +216,13 @@ def test_source_settings_wait_for_matching_image_and_roi(viewer, qtbot, tmp_path
     qtbot.addWidget(restored)
     assert restored.path.text() == str(image_path)
     assert not viewer.layers and restored._worker is None
+    moved = tmp_path / "moved" / image_path.name
+    moved.parent.mkdir()
+    image_path.rename(moved)
+    restored.path.setText(str(moved))
     restored._open()
     assert restored.layers.count() == 1, restored.status.text()
+    assert restored.path.text() == str(moved)
     assert restored.geometry.item(1, 0).text() == "3"
     next_roi = viewer.add_shapes(
         [np.array([[1, 1], [1, 5], [5, 5], [5, 1]])],

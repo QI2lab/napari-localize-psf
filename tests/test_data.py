@@ -5,7 +5,12 @@ import numpy as np
 import pytest
 from napari.layers import Image
 
-from napari_localize_psf.config import LocalizationConfig, PreviewSettings
+from napari_localize_psf.config import (
+    LocalizationConfig,
+    PreviewSettings,
+    matches_source,
+    same_image_uri,
+)
 from napari_localize_psf.data import (
     layer_calibration,
     layer_coordinates,
@@ -15,6 +20,30 @@ from napari_localize_psf.data import (
 )
 
 pytestmark = pytest.mark.unit
+
+
+def test_portable_source_identity_keeps_image_groups_and_tiff_positions():
+    assert same_image_uri(r"D:\original\movie.ome.tif", "/archive/movie.ome.tif")
+    assert same_image_uri(
+        "s3://archive/original%20folder/cells.ome.zarr/A/0?token=old",
+        "/data/cells.ome.zarr/A/0",
+    )
+    assert not same_image_uri(
+        "/old/cells.ome.zarr/A/0", "/data/renamed.ome.zarr/B/0", allow_moved_source=True
+    )
+    assert same_image_uri("/old/store/img/0", "/new/store/img/0", container_uri="/new/store")
+    assert not same_image_uri("/old/store/img/0", "/new/store/other/0", container_uri="/new/store")
+    assert same_image_uri(
+        "/old/cells.ome.zarr",
+        "/data/cells.ome.zarr/0",
+        container_uri="/data/cells.ome.zarr",
+        allow_container=True,
+    )
+    assert not same_image_uri("/old/cells.ome.zarr", "/data/cells.ome.zarr/0")
+    source = {"input_uri": "/old/movie.ome.tif", "series": 1, "position": 0}
+    assert matches_source(source, "/archive/movie.ome.tif", 1, 0)
+    assert not matches_source(source, "/archive/movie.ome.tif", 0, 0)
+    assert not matches_source(source, "/archive/movie.ome.tif", 1, 1)
 
 
 def test_frame_interval_respects_units_transforms_and_missing_calibration():

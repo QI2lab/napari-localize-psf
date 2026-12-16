@@ -55,6 +55,7 @@ from .config import (
     Parameter,
     PreviewSettings,
     matches_source,
+    same_image_uri,
 )
 from .data import (
     Preview,
@@ -511,9 +512,9 @@ class LocalizationWidget(QWidget):
         button = QPushButton("Choose results")
         button.clicked.connect(self._choose_results)
         form.addRow(button)
-        self.results_use_moved_source = QCheckBox("Use selected image for moved results")
+        self.results_use_moved_source = QCheckBox("Use selected image if it was renamed")
         self.results_use_moved_source.setToolTip(
-            "Enable when the image selected in Data is the original input at a new path."
+            "Use the renamed image selected in Data for batch overlays and tracking."
         )
         self.results_path.textChanged.connect(
             lambda: self.results_use_moved_source.setChecked(False)
@@ -1274,7 +1275,9 @@ class LocalizationWidget(QWidget):
         if path:
             self.results_path.setText(path)
 
-    def _results_available(self, *args: object) -> Path | None:
+    def _results_available(
+        self, *args: object, all_positions: bool = False, saved_tracks: bool = False
+    ) -> Path | None:
         """Resolve the output file and limit overlay scope to the selected image axes."""
         layer = self._layer
         if layer is not None:
@@ -1302,22 +1305,44 @@ class LocalizationWidget(QWidget):
         text = self.results_path.text().strip()
         self.results_button.setEnabled(layer is not None and bool(text))
         if not text:
-            self.results_status.setText("Choose a batch output directory or localizations.parquet.")
+            self.results_status.setText(
+                "Choose the saved tracking directory."
+                if saved_tracks
+                else "Choose a batch output directory or localizations.parquet."
+            )
             return None
         path = Path(text).expanduser()
         source = layer.metadata.get("napari_localize_psf", {}) if layer is not None else {}
         if "position_number" in source:
             from localize_psf.localization_io import position_output_dir
 
-            if path.is_file() or path.suffix == ".parquet":
-                path = path.parent
-            if path.name.startswith("position_") and path.name.removeprefix("position_").isdigit():
-                path = path.parent
-            path = position_output_dir(path, source["position_number"]) / "localizations.parquet"
+            directory = path.parent if path.suffix.lower() == ".parquet" or path.is_file() else path
+            in_position_folder = (
+                directory.name.startswith("position_")
+                and directory.name.removeprefix("position_").isdigit()
+            )
+            root = directory.parent if in_position_folder else directory
+            position_path = (
+                position_output_dir(root, source["position_number"]) / "localizations.parquet"
+            )
+            position_result = (
+                position_path.with_name("tracking.json") if saved_tracks else position_path
+            )
+            if (
+                all_positions
+                or in_position_folder
+                or (not path.is_file() and position_result.is_file())
+            ):
+                path = position_path
         if path.is_dir():
             path /= "localizations.parquet"
-        if not path.is_file():
-            self.results_status.setText("Batch localizations are not available yet.")
+        required = path.with_name("tracking.json") if saved_tracks and path.name else path
+        if not required.is_file():
+            self.results_status.setText(
+                "Saved tracking results are not available yet."
+                if saved_tracks
+                else "Batch localizations are not available yet."
+            )
             return None
         if layer is None:
             self.results_status.setText(
@@ -1325,7 +1350,7 @@ class LocalizationWidget(QWidget):
             )
             return None
         self.results_status.setText(f"Results available for overlay on {layer.name}.")
-        return path
+        return required if saved_tracks and not path.is_file() else path
 
     def load_batch_results(self) -> None:
         """Read existing fits on a worker; publication uses the source's pixel transforms.
@@ -1354,6 +1379,10 @@ class LocalizationWidget(QWidget):
             source = layer.metadata.get("napari_localize_psf", {})
             source_uri = source.get("input_uri", layer.source.path or "")
             allow_moved_source = self.results_use_moved_source.isChecked()
+            source_options = dict(
+                container_uri=source.get("container_uri", ""),
+                allow_container="position_number" not in source,
+            )
         except Exception as error:
             self.results_status.setText(str(error))
             self._errored(error)
@@ -1365,13 +1394,25 @@ class LocalizationWidget(QWidget):
             features, metadata = read_localizations(path, timepoint=timepoint, channel=channel)
             series, position = source.get("series"), source.get("position")
             if not matches_source(
-                metadata, source_uri, series, position, allow_moved_source=allow_moved_source
+                metadata,
+                source_uri,
+                series,
+                position,
+                **source_options,
+                allow_moved_source=allow_moved_source,
             ):
                 message = "Select the batch results' matching input image and position in Data."
-                if matches_source(metadata, source_uri, series, position, allow_moved_source=True):
+                if matches_source(
+                    metadata,
+                    source_uri,
+                    series,
+                    position,
+                    **source_options,
+                    allow_moved_source=True,
+                ):
                     message += (
-                        f" The saved input is {metadata['input_uri']}. If it moved, enable "
-                        "Use selected image for moved results."
+                        f" The saved input was {metadata['input_uri']}. If it was renamed, enable "
+                        "Use selected image if it was renamed."
                     )
                 raise ValueError(message)
             finite = np.isfinite(features[["z", "y", "x"]].to_numpy()).all(axis=1)
@@ -1423,7 +1464,7 @@ class LocalizationWidget(QWidget):
         Saved results reload without linking. Native Tracks layers require a
         time-first channel image; reader-opened OME channels already use this layout.
         """
-        path = self._results_available()
+        path = self._results_available(all_positions=scope == "full", saved_tracks=scope == "saved")
         if path is None:
             self.tracking_status.setText(self.results_status.text())
             self.tracking_preview_status.setText(self.results_status.text())
@@ -1444,6 +1485,11 @@ class LocalizationWidget(QWidget):
             source = layer.metadata.get("napari_localize_psf", {})
             source_uri = source.get("input_uri", layer.source.path or "")
             selected_position = source.get("position_number")
+            source_options = dict(
+                container_uri=source.get("container_uri", ""),
+                allow_container=selected_position is None,
+                allow_moved_source=self.results_use_moved_source.isChecked(),
+            )
             tracker = self.tracking_package.currentText().lower()
             settings = dict(
                 tracker=tracker,
@@ -1489,7 +1535,11 @@ class LocalizationWidget(QWidget):
                         "Select a saved tracking result with particle, frame and positions"
                     )
                 if not matches_source(
-                    metadata, source_uri, source.get("series"), source.get("position")
+                    metadata,
+                    source_uri,
+                    source.get("series"),
+                    source.get("position"),
+                    **source_options,
                 ):
                     raise ValueError("Select the tracks' matching input image and position in Data")
             else:
@@ -1519,6 +1569,7 @@ class LocalizationWidget(QWidget):
                             input_uri=image.uri,
                             series=image.series,
                             position=image.position,
+                            **source_options,
                             cancelled=self._cancelled,
                             progress=self.progress.emit,
                         )
@@ -1532,6 +1583,7 @@ class LocalizationWidget(QWidget):
                         input_uri=source_uri,
                         series=source.get("series"),
                         position=source.get("position"),
+                        **source_options,
                         cancelled=self._cancelled,
                         progress=self.progress.emit,
                     )
@@ -1961,12 +2013,18 @@ class LocalizationWidget(QWidget):
 
     def apply_config(self, config: LocalizationConfig) -> None:
         """Restore a validated configuration without opening or executing its input URI."""
+        input_path = config.input_uri
         if self._layer is not None:
             source = self._layer.metadata.get("napari_localize_psf", {})
-            if config.input_uri != source.get(
-                "input_uri", self._layer.source.path or ""
+            selected_uri = source.get("input_uri", self._layer.source.path or "")
+            if not same_image_uri(
+                config.input_uri,
+                selected_uri,
+                container_uri=source.get("container_uri", ""),
+                allow_container="position_number" not in source,
             ) or getattr(config.preview, "position", None) != source.get("position_number"):
                 raise ValueError("Open the configuration's input image before loading its settings")
+            input_path = source.get("container_uri", selected_uri)
         self.model.setCurrentIndex(
             next(
                 index
@@ -1975,13 +2033,7 @@ class LocalizationWidget(QWidget):
             )
         )
         self.axes.setText(config.preview.axes)
-        self.path.setText(
-            self._layer.metadata.get("napari_localize_psf", {}).get(
-                "container_uri", config.input_uri
-            )
-            if self._layer is not None
-            else config.input_uri
-        )
+        self.path.setText(input_path)
         self.blend.setChecked(config.blend_3d)
         self.median_filter.setChecked(config.ufish_median_filter)
         self.threshold.setValue(config.intensity_threshold)

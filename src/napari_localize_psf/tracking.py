@@ -442,6 +442,9 @@ def link_localizations(
     input_uri: str = "",
     series: int | None = None,
     position: int | None = None,
+    container_uri: str = "",
+    allow_container: bool = False,
+    allow_moved_source: bool = False,
     save: bool = False,
     frame_interval_s: float | None = None,
     cancelled: Event | None = None,
@@ -546,7 +549,15 @@ def link_localizations(
     LocalizationConfig.model_validate_json(
         json.dumps({key: metadata[key] for key in ("voxel_size_zyx_um", "origin_zyx_um")})
     )
-    if not matches_source(metadata, input_uri, series, position):
+    if not matches_source(
+        metadata,
+        input_uri,
+        series,
+        position,
+        container_uri=container_uri,
+        allow_container=allow_container,
+        allow_moved_source=allow_moved_source,
+    ):
         raise ValueError("Select the localizations' matching input image and position in Data")
     if tracker == "trackpy":
         selected_distances = tuple(distances if dimensions == "3d" else distances[1:])

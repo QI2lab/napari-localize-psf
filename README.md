@@ -59,8 +59,10 @@ must be loaded separately. To disable remembering parameters, open
    are preserved in JSON for the upstream batch runner. The batch writes the
    U-FISH detections to `centroids.parquet` and fits to `localizations.parquet`.
 5. Load completed localizations in **Batch results** to overlay them on the image.
-   If the input moved, open it at its new path in **Data**, select the saved results,
-   and enable **Use selected image for moved results**.
+   Open moved images at their current location in **Data**, then choose the saved
+   localizations. Batch overlays, tracking, and saved tracks match the dataset name
+   and position independently of the original folder. For a renamed dataset, select
+   **Use selected image if it was renamed** in **Batch results**.
 
 For multiple positions, choose one image in **Data** to tune the settings and
 preview localization or tracking. Open the root of a Bio-Formats OME-Zarr
