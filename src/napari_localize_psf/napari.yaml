@@ -7,6 +7,19 @@ contributions:
     - id: napari-localize-psf.widget
       title: Configure spot localization
       python_name: napari_localize_psf.widget:LocalizationWidget
+    - id: napari-localize-psf.ome_zarr
+      title: Open OME-Zarr
+      python_name: napari_localize_psf.data:get_ome_zarr_reader
+    - id: napari-localize-psf.ome_tiff
+      title: Open OME-TIFF
+      python_name: napari_localize_psf.data:get_ome_tiff_reader
+  readers:
+    - command: napari-localize-psf.ome_zarr
+      filename_patterns: ['*.zarr']
+      accepts_directories: true
+    - command: napari-localize-psf.ome_tiff
+      filename_patterns: ['*.tif', '*.tiff']
+      accepts_directories: false
   widgets:
     - command: napari-localize-psf.widget
       display_name: QI2lab Localization
@@ -408,13 +421,6 @@ contributions:
           title: Last frame
           type: integer
           default: 49
-        tracking_dimensions:
-          title: Link positions
-          type: string
-          default: 3d
-          enum:
-          - 3d
-          - 2d
         tracking_frame_interval:
           title: Frame interval (s)
           type: number
@@ -447,6 +453,10 @@ contributions:
           title: Adaptive step factor
           type: number
           default: 0.95
+        tracking_drift_correction:
+          title: Correct drift (Trackpy)
+          type: boolean
+          default: false
         tracking_max_distance:
           title: LapTrack maximum distance (µm)
           type: number
@@ -545,6 +555,10 @@ contributions:
           title: Last image source channel
           type: integer
           default: 0
+        source_position:
+          title: Last source position
+          type: integer
+          default: -1
         layer_name:
           title: Last image layer
           type: string

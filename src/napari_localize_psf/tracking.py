@@ -27,9 +27,8 @@ def analyze_tracks(
 
     Input rows have unique (channel, particle, frame) identities and finite
     physical ``zum/yum/xum`` positions in µm. Signed components and radial
-    magnitude use ZYX, including Z when linking used an XY search. Planar data
-    have constant Z. Only adjacent-frame observations contribute to step
-    distributions; gaps are never treated as one-frame steps. Marginals use
+    magnitude use ZYX. Planar data have constant Z. Only adjacent-frame observations
+    contribute to step distributions; gaps are never treated as one-frame steps. Marginals use
     one set of NumPy Freedman–Diaconis histogram bins pooled across every
     component and channel, retaining raw step samples too.
 
@@ -227,15 +226,16 @@ def write_analysis_pdf(
     analyses: dict[str, pd.DataFrame],
     path: str | Path,
     *,
+    step_components: str = "rzyx",
     frame_interval_s: float | None = None,
     cancelled: Event | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> None:
     """Plot saved analysis values, one titled/labeled axes per PDF page.
 
-    Each channel has six pages: r/Z/Y/X marginals, total ensemble MSD and all
-    individual total MSD curves on one axes. All step pages share
-    the exported bin edges and identical x/y limits across channels. Step
+    Each channel has one page per step component (r/Z/Y/X for 3D fits, r/Y/X
+    for 2D fits), followed by total ensemble MSD and individual total MSD.
+    Step plots share exported bin edges and limits across channels. Step
     probabilities are unitless. Distances use µm, squared displacements µm²,
     and lag times seconds when calibrated.
     Empty results produce labeled empty plots. No legends or narrative text
@@ -246,6 +246,7 @@ def write_analysis_pdf(
     from matplotlib.figure import Figure
 
     distributions = analyses["step_size_distributions.parquet"]
+    distributions = distributions.loc[distributions["component"].isin(list(step_components))]
     individual = analyses["msd_individual.parquet"]
     ensemble = analyses["msd_ensemble.parquet"]
     channels = sorted(
@@ -275,7 +276,7 @@ def write_analysis_pdf(
                     if channel is not None
                     else table.iloc[:0]
                 )
-                for component in "rzyx" if kind == "Step-size distribution" else "r":
+                for component in step_components if kind == "Step-size distribution" else "r":
                     title = (
                         f"{kind}: {component}{suffix}"
                         if kind == "Step-size distribution"
@@ -350,6 +351,77 @@ def write_analysis_pdf(
                         figure.clear()
 
 
+def write_drift_diagnostics_pdf(
+    raw_tracks: pd.DataFrame,
+    corrected_tracks: pd.DataFrame,
+    drift_by_channel: dict[int, pd.DataFrame],
+    path: Path,
+    *,
+    spatial_axes: str,
+    cancelled: Event | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> None:
+    """Plot Trackpy position clouds and cumulative drift in µm, one page per channel."""
+    import trackpy as tp
+    from matplotlib.backends.backend_pdf import PdfPages
+    from matplotlib.figure import Figure
+
+    xyz = spatial_axes[::-1]
+    columns = [f"{axis}um" for axis in xyz]
+    volumetric = len(xyz) == 3
+    channels = sorted(raw_tracks["channel"].unique())
+    with PdfPages(path, metadata={"Title": "Trackpy drift diagnostics"}) as pdf:
+        for channel in channels or [None]:
+            if cancelled is not None and cancelled.is_set():
+                raise CancelledError("Tracking report cancelled")
+            if progress is not None:
+                progress("Writing PDF: Trackpy drift diagnostics")
+            figure = Figure(figsize=(13, 4.7), layout="constrained")
+            try:
+                if channel is not None:
+                    figure.suptitle(f"Channel {channel}")
+                before = figure.add_subplot(131, projection="3d" if volumetric else None)
+                after = figure.add_subplot(132, projection="3d" if volumetric else None)
+                for axis, tracks, title in zip(
+                    (before, after),
+                    (raw_tracks, corrected_tracks),
+                    ("Raw position cloud", "Drift-corrected position cloud"),
+                    strict=True,
+                ):
+                    rows = tracks.loc[tracks["channel"] == channel]
+                    if not rows.empty:
+                        # scatter3d delegates to scatter but checks pyplot's current axis.
+                        tp.scatter(
+                            rows,
+                            ax=axis,
+                            mpp=1,
+                            pos_columns=columns,
+                            plot_style=dict(markersize=2, alpha=0.35, rasterized=True),
+                        )
+                    axis.set_title(title)
+                    axis.set(**{f"{a}label": f"{a.upper()} (µm)" for a in xyz})
+                for component in xyz:
+                    first = getattr(before, f"get_{component}lim")()
+                    second = getattr(after, f"get_{component}lim")()
+                    shared = sorted(
+                        (min(*first, *second), max(*first, *second)), reverse=first[0] > first[1]
+                    )
+                    for axis in (before, after):
+                        axis.set(**{f"{component}lim": shared})
+                curve = figure.add_subplot(133)
+                estimate = drift_by_channel.get(channel) if channel is not None else None
+                if estimate is not None:
+                    estimate[columns].set_axis(list(xyz.upper()), axis="columns").plot(ax=curve)
+                else:
+                    curve.text(
+                        0.5, 0.5, "No drift estimate", ha="center", transform=curve.transAxes
+                    )
+                curve.set(title="Estimated ensemble drift", xlabel="Frame", ylabel="Drift (µm)")
+                pdf.savefig(figure, dpi=200)
+            finally:
+                figure.clear()
+
+
 def link_localizations(
     path: str | Path,
     *,
@@ -357,17 +429,19 @@ def link_localizations(
     search_range_um: tuple[float, float, float] = (1.0, 1.0, 1.0),
     memory: int = 2,
     min_length: int = 10,
-    dimensions: Literal["2d", "3d"] = "3d",
     first_frame: int | None = None,
     last_frame: int | None = None,
     channel: int | None = None,
     converged_only: bool = True,
     adaptive_stop_um: float | None = None,
     adaptive_step: float = 0.95,
+    drift_correction: bool = False,
     max_distance_um: float = 1.0,
     gap_closing_missing_frames: int = 1,
     workers: int = 1,
     input_uri: str = "",
+    series: int | None = None,
+    position: int | None = None,
     save: bool = False,
     frame_interval_s: float | None = None,
     cancelled: Event | None = None,
@@ -375,8 +449,8 @@ def link_localizations(
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Link saved fitted centers with the selected package, independently per channel.
 
-    Distances are Z/Y/X micrometers; 2D uses only Y/X. Frame limits are inclusive,
-    zero-based source indices; None selects all available frames. Parquet filters
+    The saved fit model selects Z/Y/X or Y/X micrometers for linking. Frame limits
+    are inclusive, zero-based source indices; None selects all available frames. Parquet filters
     select frames/channels before reading. The upstream converter supplies pixel
     and physical coordinates; saved acceptance masks are preserved. Nonfinite
     centers are excluded and counted. Candidate IDs, when present, are retained.
@@ -394,6 +468,11 @@ def link_localizations(
     ``adaptive_step`` (strictly between zero and one). With unequal radii,
     Trackpy rescales the stop so the smallest selected radius reaches this µm
     threshold first. No subnet-size limits or linking algorithms are overridden.
+    ``drift_correction`` uses Trackpy to estimate and subtract per-channel
+    drift from the retained tracks in the linking axes. Return corrected
+    coordinates with original pixel and micrometer positions in ``*_raw``
+    columns. Full runs save the raw and corrected tracks and analyses, Trackpy's
+    exact per-frame drift estimates, and a drift diagnostics PDF.
 
     LapTrack uses its default squared-Euclidean metrics on physical XY or ZYX.
     Both cost cutoffs are ``max_distance_um**2``, without scaling for elapsed
@@ -409,13 +488,13 @@ def link_localizations(
     import trackpy as tp
     from localize_psf.localization_io import to_trackpy_dataframe
 
-    from .config import LocalizationConfig
+    from .config import LocalizationConfig, matches_source
     from .runtime import package_versions
 
     if tracker not in {"trackpy", "laptrack"}:
         raise ValueError("Choose Trackpy or LapTrack")
-    if min_length < 1 or dimensions not in {"2d", "3d"}:
-        raise ValueError("Use a positive minimum length and 2D or 3D tracking")
+    if min_length < 1:
+        raise ValueError("Use a positive minimum track length")
     if tracker == "trackpy":
         distances = np.asarray(search_range_um, dtype=float)
         if distances.shape != (3,) or not np.all(np.isfinite(distances) & (distances > 0)):
@@ -424,18 +503,13 @@ def link_localizations(
             )
         if memory < 0:
             raise ValueError("Use nonnegative memory")
-        selected_distances = tuple(distances if dimensions == "3d" else distances[1:])
-        if adaptive_stop_um is not None and (
-            not np.isfinite(adaptive_stop_um) or not 0 < adaptive_stop_um < min(selected_distances)
-        ):
-            raise ValueError(
-                "Adaptive stop must be positive and smaller than every displacement limit"
-            )
         if not np.isfinite(adaptive_step) or not 0 < adaptive_step < 1:
             raise ValueError(
                 "Adaptive step must be a finite factor greater than zero and less than one"
             )
     else:
+        if drift_correction:
+            raise ValueError("Drift correction is available with Trackpy only")
         if not np.isfinite(max_distance_um) or max_distance_um <= 0:
             raise ValueError("Maximum distance must be a positive finite number of µm")
         if (
@@ -466,17 +540,22 @@ def link_localizations(
     if not required <= set(schema.names) or b"localize_psf" not in (schema.metadata or {}):
         raise ValueError("Select a localize-psf localizations.parquet file")
     metadata = json.loads(schema.metadata[b"localize_psf"])["metadata"]
+    dimensions = metadata.get("fit_model", "3d")
+    if dimensions not in ("2d", "3d"):
+        raise ValueError("Saved localizations must use a 2D or 3D fit model")
     LocalizationConfig.model_validate_json(
         json.dumps({key: metadata[key] for key in ("voxel_size_zyx_um", "origin_zyx_um")})
     )
-    saved_uri = metadata.get("input_uri", "")
-    if input_uri and saved_uri:
-        uris = {
-            uri.rstrip("/") if "://" in uri else str(Path(uri).resolve())
-            for uri in (input_uri, saved_uri)
-        }
-        if len(uris) != 1:
-            raise ValueError("Select the localizations' matching input image in Data")
+    if not matches_source(metadata, input_uri, series, position):
+        raise ValueError("Select the localizations' matching input image and position in Data")
+    if tracker == "trackpy":
+        selected_distances = tuple(distances if dimensions == "3d" else distances[1:])
+        if adaptive_stop_um is not None and (
+            not np.isfinite(adaptive_stop_um) or not 0 < adaptive_stop_um < min(selected_distances)
+        ):
+            raise ValueError(
+                "Adaptive stop must be positive and smaller than every displacement limit"
+            )
     filters = [
         (name, operator, value)
         for name, operator, value in (
@@ -501,7 +580,8 @@ def link_localizations(
     finite = np.isfinite(points[["zum", "yum", "xum"]].to_numpy()).all(axis=1)
     skipped = int((~finite).sum())
     points = points.loc[finite]
-    position_columns = ["zum", "yum", "xum"] if dimensions == "3d" else ["yum", "xum"]
+    spatial_axes = "zyx" if dimensions == "3d" else "yx"
+    position_columns = [f"{axis}um" for axis in spatial_axes]
     if tracker == "laptrack":
         from laptrack import LapTrack
 
@@ -566,9 +646,40 @@ def link_localizations(
     if len(tracks):
         tracks = tp.filter_stubs(tracks, threshold=min_length).reset_index(drop=True)
     tracks["particle"] = tracks["particle"].astype("int64")
-    tracks = tracks.sort_values(["particle", "frame"], kind="stable").reset_index(drop=True)
+    raw_tracks = tracks.sort_values(["particle", "frame"], kind="stable").reset_index(drop=True)
+    tracks = raw_tracks
+    drift_smoothing = 0
+    drift_by_channel: dict[int, pd.DataFrame] = {}
+    if drift_correction:
+        tracks = raw_tracks.assign(
+            **{
+                f"{column}_raw": raw_tracks[column]
+                for column in ("z", "y", "x", "zum", "yum", "xum")
+            }
+        ).astype(dict.fromkeys(position_columns, "float64"))
+        pixel_columns = list(spatial_axes)
+        origin = np.asarray(metadata["origin_zyx_um"])[-len(spatial_axes) :]
+        spacing = np.asarray(metadata["voxel_size_zyx_um"])[-len(spatial_axes) :]
+        corrected_channels = []
+        for channel_id, rows in tracks.groupby("channel", sort=True):
+            if cancelled is not None and cancelled.is_set():
+                raise CancelledError("Tracking cancelled")
+            if progress is not None:
+                progress(f"Correcting drift in channel {channel_id}")
+            drift = tp.compute_drift(rows, smoothing=drift_smoothing, pos_columns=position_columns)
+            if not drift.empty:
+                drift_by_channel[int(channel_id)] = drift
+                rows = tp.subtract_drift(rows, drift).reset_index(drop=True)
+                rows[pixel_columns] = (rows[position_columns].to_numpy() - origin) / spacing
+            corrected_channels.append(rows)
+        if corrected_channels:
+            tracks = (
+                pd.concat(corrected_channels, ignore_index=True)
+                .sort_values(["particle", "frame"], kind="stable")
+                .reset_index(drop=True)
+            )
     settings = dict(
-        schema_version=2,
+        schema_version=3,
         tracker=tracker,
         tracker_version=tp.__version__ if tracker == "trackpy" else version("laptrack"),
         package_versions={
@@ -593,6 +704,8 @@ def link_localizations(
             memory=memory,
             adaptive_stop_um=adaptive_stop_um,
             adaptive_step=adaptive_step,
+            drift_correction=drift_correction,
+            drift_subtracted=bool(drift_by_channel),
         )
     else:
         settings.update(
@@ -611,8 +724,9 @@ def link_localizations(
     if save:
         import pyarrow as pa
 
+        step_components = "ryx" if dimensions == "2d" else "rzyx"
         analyses = analyze_tracks(
-            tracks, frame_interval_s=frame_interval_s, cancelled=cancelled, progress=progress
+            raw_tracks, frame_interval_s=frame_interval_s, cancelled=cancelled, progress=progress
         )
         settings["analysis"] = dict(
             schema_version=1,
@@ -632,13 +746,57 @@ def link_localizations(
             drift_subtracted=False,
             msd_min_observations=2,
             motion_coordinate_dtype="float64",
-            report_pages_per_channel=6,
+            report_pages_per_channel=len(step_components) + 2,
             report_msd_component="r",
         )
+        tables = {"tracks.parquet": raw_tracks, **analyses}
+        reports = {settings["analysis"]["report_file"]: analyses}
+        corrected_filenames = {name: f"drift_corrected_{name}" for name in analyses}
+        corrected_tracks_file = "drift_corrected_tracks.parquet"
+        corrected_report = "drift_corrected_tracking_analysis.pdf"
+        drift_file, diagnostics_file = "drift.parquet", "drift_diagnostics.pdf"
+        if drift_correction:
+            corrected_analyses = analyze_tracks(
+                tracks, frame_interval_s=frame_interval_s, cancelled=cancelled, progress=progress
+            )
+            drift_types = {
+                "channel": "int64",
+                "frame": "int64",
+                **dict.fromkeys(position_columns, "float64"),
+            }
+            drift_frames = [
+                estimate.reset_index().assign(channel=channel_id)
+                for channel_id, estimate in drift_by_channel.items()
+            ]
+            drift = (
+                pd.concat(drift_frames, ignore_index=True)[list(drift_types)]
+                if drift_frames
+                else pd.DataFrame(columns=list(drift_types))
+            ).astype(drift_types)
+            tables.update({corrected_tracks_file: tracks, drift_file: drift})
+            tables.update(
+                {corrected_filenames[name]: data for name, data in corrected_analyses.items()}
+            )
+            reports[corrected_report] = corrected_analyses
+            settings["drift"] = dict(
+                file=drift_file,
+                diagnostics_file=diagnostics_file,
+                tracks_file=corrected_tracks_file,
+                position_columns=position_columns,
+                position_unit="micrometer",
+                smoothing=drift_smoothing,
+                channels_with_estimates=list(drift_by_channel),
+                analysis={
+                    **settings["analysis"],
+                    "files": list(corrected_filenames.values()),
+                    "report_file": corrected_report,
+                    "drift_subtracted": bool(drift_by_channel),
+                },
+            )
         encoded = json.dumps(metadata, indent=2).encode("utf-8")
         with TemporaryDirectory(prefix=".tracking-", dir=source.parent) as staging:
             directory = Path(staging)
-            for name, frame in {"tracks.parquet": tracks, **analyses}.items():
+            for name, frame in tables.items():
                 if progress is not None:
                     progress(f"Saving {name}")
                 if cancelled is not None and cancelled.is_set():
@@ -651,16 +809,40 @@ def link_localizations(
                     }
                 )
                 pq.write_table(table, directory / name)
-            write_analysis_pdf(
-                analyses,
-                directory / settings["analysis"]["report_file"],
-                frame_interval_s=frame_interval_s,
-                cancelled=cancelled,
-                progress=progress,
-            )
-            (directory / "tracking.json").write_bytes(encoded)
+            for name, report_tables in reports.items():
+                write_analysis_pdf(
+                    report_tables,
+                    directory / name,
+                    step_components=step_components,
+                    frame_interval_s=frame_interval_s,
+                    cancelled=cancelled,
+                    progress=progress,
+                )
+            if drift_correction:
+                write_drift_diagnostics_pdf(
+                    raw_tracks,
+                    tracks,
+                    drift_by_channel,
+                    directory / diagnostics_file,
+                    spatial_axes=spatial_axes,
+                    cancelled=cancelled,
+                    progress=progress,
+                )
+            manifest = directory / "tracking.json"
+            manifest.write_bytes(encoded)
             if cancelled is not None and cancelled.is_set():
                 raise CancelledError("Tracking cancelled")
             for staged in directory.iterdir():
-                staged.replace(source.with_name(staged.name))
+                if staged != manifest:
+                    staged.replace(source.with_name(staged.name))
+            if not drift_correction:
+                for name in (
+                    drift_file,
+                    diagnostics_file,
+                    corrected_tracks_file,
+                    corrected_report,
+                    *corrected_filenames.values(),
+                ):
+                    source.with_name(name).unlink(missing_ok=True)
+            manifest.replace(source.with_name(manifest.name))
     return tracks, metadata

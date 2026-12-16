@@ -64,13 +64,13 @@ _GROUPS = {
         "tracking_package",
         "tracking_path",
         "tracking_frames",
-        "tracking_dimensions",
         "tracking_frame_interval",
         "tracking_ranges",
         "tracking_memory",
         "tracking_min_length",
         "tracking_adaptive_stop",
         "tracking_adaptive_step",
+        "tracking_drift_correction",
         "tracking_max_distance",
         "tracking_gap_frames",
         "tracking_workers",
@@ -253,10 +253,12 @@ class GuiPreferences(QObject):
             metadata = layer.metadata.get("napari_localize_psf", {})
             uri = metadata.get("input_uri", layer.source.path or "")
             channel = metadata.get("source_channel", 0)
+            position = metadata.get("position_number", -1)
             if (
                 self.settings.session.remember
                 and uri
-                and (uri, channel) == (stored.source_uri, stored.source_channel)
+                and (uri, channel, position)
+                == (stored.source_uri, stored.source_channel, stored.source_position)
             ):
                 _set_control(widget.axes, self.settings.data.axes)
                 widget._refresh_geometry()
@@ -310,6 +312,7 @@ class GuiPreferences(QObject):
                     "input_uri", layer.source.path or ""
                 )
                 self.settings.session.source_channel = metadata.get("source_channel", 0)
+                self.settings.session.source_position = metadata.get("position_number", -1)
                 self.settings.session.layer_name = layer.name
                 self.settings.session.config_path = str(self.widget._config_path or "")
         finally:

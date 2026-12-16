@@ -54,6 +54,7 @@ from .config import (
     LocalizationConfig,
     Parameter,
     PreviewSettings,
+    matches_source,
 )
 from .data import (
     Preview,
@@ -62,7 +63,6 @@ from .data import (
     layer_coordinates,
     layer_frame_interval,
     open_images,
-    prepare_image_layers,
     prepare_preview,
     source_coordinates,
 )
@@ -569,9 +569,6 @@ class LocalizationWidget(QWidget):
             box.setValue(value)
             self.tracking_frames[key] = box
             form.addRow(label, box)
-        self.tracking_dimensions = QComboBox()
-        self.tracking_dimensions.addItems(["3d", "2d"])
-        form.addRow("Link positions", self.tracking_dimensions)
         self.tracking_frame_interval = QDoubleSpinBox()
         self.tracking_frame_interval.setDecimals(9)
         self.tracking_frame_interval.setRange(0, 1e9)
@@ -590,12 +587,10 @@ class LocalizationWidget(QWidget):
             box.setToolTip(
                 "Trackpy search_range: maximum linking distance along this axis in µm. "
                 "Adaptive search reduces this range locally when a subnet is too large."
+                + (" The Z range applies to 3D fits." if axis == "z" else "")
             )
             self.tracking_ranges[axis] = box
             form.addRow(f"Maximum search range {axis.upper()} (µm)", box)
-        self.tracking_dimensions.currentTextChanged.connect(
-            lambda value: self.tracking_ranges["z"].setEnabled(value == "3d")
-        )
         self.tracking_memory = QSpinBox()
         self.tracking_memory.setRange(0, 1_000_000)
         self.tracking_memory.setValue(2)
@@ -630,6 +625,13 @@ class LocalizationWidget(QWidget):
             lambda value: self.tracking_adaptive_step.setEnabled(value > 0)
         )
         form.addRow("Adaptive step factor", self.tracking_adaptive_step)
+        self.tracking_drift_correction = QCheckBox("Correct drift")
+        self.tracking_drift_correction.setToolTip(
+            "Estimate and subtract drift from linked tracks independently per channel. "
+            "The track overlay and analyses use corrected coordinates. "
+            "Original positions are kept in the *_raw track features."
+        )
+        form.addRow(self.tracking_drift_correction)
         self.tracking_max_distance = QDoubleSpinBox()
         self.tracking_max_distance.setDecimals(6)
         self.tracking_max_distance.setRange(0.000001, 1_000_000)
@@ -678,11 +680,11 @@ class LocalizationWidget(QWidget):
         form = QFormLayout(run_page)
         form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         note = QLabel(
-            "Run the Tune settings over every saved frame in the selected channel(s). "
-            "Tracking runs here on a background CPU worker. Save tracks.parquet, "
-            "tracking.json, step distributions and individual/ensemble MSD Parquet "
-            "analyses and tracking_analysis.pdf beside the localizations, then overlay trajectories on "
-            "the full image. Use the Tracks layer's head/tail controls to change visibility."
+            "Run the Tune settings over every saved frame in the selected channel(s) and each "
+            "position folder. Previews and saved overlays use the selected image in Data. "
+            "Save raw tracks and motion summaries beside the localizations. With Trackpy drift "
+            "correction enabled, also save corrected tracks and summaries, drift estimates, and "
+            "a diagnostics PDF. The Tracks layer shows the corrected tracks when available."
         )
         note.setWordWrap(True)
         form.addRow(note)
@@ -793,28 +795,33 @@ class LocalizationWidget(QWidget):
             return
         layer = self._layer
         self._source_error = None
-        if (
-            layer.source.path
-            and layer.source.reader_plugin in {"napari-tiff", "napari-ome-zarr"}
-            and "napari_localize_psf" not in layer.metadata
-        ):
-            siblings = [
-                image
-                for image in self.viewer.layers
-                if isinstance(image, Image) and image.source.path == layer.source.path
-            ]
-            try:
-                prepare_image_layers(siblings, layer.source.path)
-            except Exception as error:
-                self._source_error = f"Could not read OME image calibration: {error}"
         labels = "".join(str(a).lower() for a in layer.axis_labels)
+        if "p" in tuple(str(a).lower() for a in layer.axis_labels):
+            self._source_error = "Open the OME dataset from Data to select one position."
         self.axes.setText(
             labels
             if len(labels) == layer.ndim and set(labels) <= set("tczyx")
             else {2: "yx", 3: "zyx", 4: "tzyx", 5: "tczyx"}.get(layer.ndim, "")
         )
         metadata = layer.metadata.get("napari_localize_psf", {})
-        self.path.setText(metadata.get("input_uri", layer.source.path or ""))
+        if "position_number" in metadata:
+            hidden = set()
+            for image in self.viewer.layers:
+                other = image.metadata.get("napari_localize_psf", {})
+                if (
+                    isinstance(image, Image)
+                    and other.get("container_uri") == metadata["container_uri"]
+                    and other.get("position_number") != metadata["position_number"]
+                ):
+                    image.visible = False
+                    hidden.add(image.name)
+            for overlay in self.viewer.layers:
+                if overlay.metadata.get("source_layer") in hidden:
+                    overlay.visible = False
+            layer.visible = True
+        self.path.setText(
+            metadata.get("container_uri", metadata.get("input_uri", layer.source.path or ""))
+        )
         source = metadata.get("container_uri", layer.source.path or metadata.get("input_uri", ""))
         if source and "://" not in source:
             dataset = Path(source).expanduser().absolute()
@@ -824,8 +831,7 @@ class LocalizationWidget(QWidget):
                 dataset,
             )
             if (
-                dataset.suffix.lower() in {".zarr", ".tif", ".tiff"}
-                or layer.source.reader_plugin in {"napari-tiff", "napari-ome-zarr"}
+                dataset.suffix.lower() in {".zarr", ".tif", ".tiff"} or "container_uri" in metadata
             ) and dataset != self._directory_source:
                 self._directory_source = dataset
                 self._config_path = None
@@ -834,7 +840,7 @@ class LocalizationWidget(QWidget):
                 self.results_path.setText(directory)
         self.indices["source_channel"].setValue(metadata.get("source_channel", 0))
         self.tracking_channel.setValue(metadata.get("source_channel", 0))
-        if layer.ndim == 2 and self.model.currentData()[0] != "2d":
+        if "z" not in self.axes.text() and self.model.currentData()[0] != "2d":
             self.model.setCurrentText("Symmetric 2D Gaussian")
         for name in _SOURCE_EVENTS:
             getattr(layer.events, name).connect(self._source_changed)
@@ -1172,10 +1178,9 @@ class LocalizationWidget(QWidget):
                 fixed=self.parameters.cellWidget(row, 3).isChecked(),
             )
         dimensions, psf_model = self.model.currentData()
+        source = self._layer.metadata.get("napari_localize_psf", {})
         return LocalizationConfig(
-            input_uri=self._layer.metadata.get("napari_localize_psf", {}).get(
-                "input_uri", self._layer.source.path or ""
-            ),
+            input_uri=source.get("input_uri", self._layer.source.path or ""),
             source_layer=self._layer.name,
             fit_model=dimensions,
             psf_model=psf_model,
@@ -1211,6 +1216,7 @@ class LocalizationWidget(QWidget):
             else self.indices["source_channel"].value(),
             preview=PreviewSettings(
                 axes=self.axes.text().strip().lower(),
+                **({"position": source["position_number"]} if "position_number" in source else {}),
                 **{key: self.indices[key].value() for key in ("timepoint", "channel", "z_plane")},
                 crop_zyx_px=crop,
             ),
@@ -1269,8 +1275,7 @@ class LocalizationWidget(QWidget):
             if len(axes) == layer.ndim and "t" in axes:
                 for box in self.tracking_frames.values():
                     box.setMaximum(shape[axes.index("t")] - 1)
-            if "z" not in axes:
-                self.tracking_dimensions.setCurrentText("2d")
+            self.tracking_ranges["z"].setEnabled("z" in axes)
             for axis, all_box, selector in (
                 ("t", self.results_all_timepoints, self.results_timepoint),
                 ("c", self.results_all_channels, self.results_channel),
@@ -1291,6 +1296,15 @@ class LocalizationWidget(QWidget):
             self.results_status.setText("Choose a batch output directory or localizations.parquet.")
             return None
         path = Path(text).expanduser()
+        source = layer.metadata.get("napari_localize_psf", {}) if layer is not None else {}
+        if "position_number" in source:
+            from localize_psf.localization_io import position_output_dir
+
+            if path.is_file() or path.suffix == ".parquet":
+                path = path.parent
+            if path.name.startswith("position_") and path.name.removeprefix("position_").isdigit():
+                path = path.parent
+            path = position_output_dir(path, source["position_number"]) / "localizations.parquet"
         if path.is_dir():
             path /= "localizations.parquet"
         if not path.is_file():
@@ -1318,6 +1332,8 @@ class LocalizationWidget(QWidget):
             layer = self._layer
             assert layer is not None
             axes = PreviewSettings(axes=self.axes.text().strip().lower()).axes
+            if self._source_error:
+                raise ValueError(self._source_error)
             if layer.rgb or len(axes) != layer.ndim:
                 raise ValueError("Select a scalar image with an explicit, matching axis order")
             timepoint = (
@@ -1326,9 +1342,8 @@ class LocalizationWidget(QWidget):
             channel = (
                 None if self.results_all_channels.isChecked() else self.results_channel.value()
             )
-            source_uri = layer.metadata.get("napari_localize_psf", {}).get(
-                "input_uri", layer.source.path or ""
-            )
+            source = layer.metadata.get("napari_localize_psf", {})
+            source_uri = source.get("input_uri", layer.source.path or "")
         except Exception as error:
             self.results_status.setText(str(error))
             self._errored(error)
@@ -1338,18 +1353,12 @@ class LocalizationWidget(QWidget):
             from localize_psf.localization_io import read_localizations
 
             features, metadata = read_localizations(path, timepoint=timepoint, channel=channel)
-            saved_uri = metadata.get("input_uri", "")
-            if source_uri and saved_uri:
-                source = (
-                    source_uri.rstrip("/")
-                    if "://" in source_uri
-                    else str(Path(source_uri).resolve())
+            if not matches_source(
+                metadata, source_uri, source.get("series"), source.get("position")
+            ):
+                raise ValueError(
+                    "Select the batch results' matching input image and position in Data"
                 )
-                saved = (
-                    saved_uri.rstrip("/") if "://" in saved_uri else str(Path(saved_uri).resolve())
-                )
-                if source != saved:
-                    raise ValueError("Select the batch results' matching input image in Data")
             finite = np.isfinite(features[["z", "y", "x"]].to_numpy()).all(axis=1)
             return (
                 features.loc[finite].reset_index(drop=True),
@@ -1369,6 +1378,7 @@ class LocalizationWidget(QWidget):
             self.tracking_memory,
             self.tracking_adaptive_stop,
             self.tracking_adaptive_step,
+            self.tracking_drift_correction,
         ):
             self._tracking_tune_form.setRowVisible(control, not laptrack)
         for control in (
@@ -1379,6 +1389,7 @@ class LocalizationWidget(QWidget):
             self._tracking_tune_form.setRowVisible(control, laptrack)
         self.tracking_note.setText(
             "Tune on an inclusive frame range. Displacements use physical µm. "
+            "The saved fit model determines the linking axes. "
             + (
                 "LapTrack uses a radial distance for linking and gap closing, with splitting "
                 "and merging disabled. Cancellation waits for the current channel to finish. "
@@ -1405,6 +1416,8 @@ class LocalizationWidget(QWidget):
         try:
             layer = self._layer
             assert layer is not None
+            if self._source_error:
+                raise ValueError(self._source_error)
             axes = PreviewSettings(axes=self.axes.text().strip().lower()).axes
             if layer.rgb or len(axes) != layer.ndim or not axes.startswith("t") or "c" in axes:
                 raise ValueError(
@@ -1413,15 +1426,15 @@ class LocalizationWidget(QWidget):
                 )
             if scope not in {"preview", "full", "saved"}:
                 raise ValueError("Choose tracking preview, full execution, or saved results")
-            source_uri = layer.metadata.get("napari_localize_psf", {}).get(
-                "input_uri", layer.source.path or ""
-            )
+            source = layer.metadata.get("napari_localize_psf", {})
+            source_uri = source.get("input_uri", layer.source.path or "")
+            selected_position = source.get("position_number")
+            tracker = self.tracking_package.currentText().lower()
             settings = dict(
-                tracker=self.tracking_package.currentText().lower(),
+                tracker=tracker,
                 search_range_um=tuple(self.tracking_ranges[axis].value() for axis in "zyx"),
                 memory=self.tracking_memory.value(),
                 min_length=self.tracking_min_length.value(),
-                dimensions=self.tracking_dimensions.currentText() if "z" in axes else "2d",
                 first_frame=self.tracking_frames["first"].value() if scope == "preview" else None,
                 last_frame=self.tracking_frames["last"].value() if scope == "preview" else None,
                 channel=None
@@ -1430,10 +1443,11 @@ class LocalizationWidget(QWidget):
                 converged_only=self.tracking_converged.isChecked(),
                 adaptive_stop_um=self.tracking_adaptive_stop.value() or None,
                 adaptive_step=self.tracking_adaptive_step.value(),
+                drift_correction=tracker == "trackpy"
+                and self.tracking_drift_correction.isChecked(),
                 max_distance_um=self.tracking_max_distance.value(),
                 gap_closing_missing_frames=self.tracking_gap_frames.value(),
                 workers=self.tracking_workers.value(),
-                input_uri=source_uri,
                 save=scope == "full",
                 frame_interval_s=self.tracking_frame_interval.value() or None,
             )
@@ -1447,35 +1461,65 @@ class LocalizationWidget(QWidget):
             if scope == "saved":
                 import json
 
-                tracks = pd.read_parquet(path.with_name("tracks.parquet"))
                 metadata = json.loads(path.with_name("tracking.json").read_text(encoding="utf-8"))
-                if metadata.get("tracking", {}).get("schema_version") not in {1, 2}:
+                saved_settings = metadata.get("tracking", {})
+                if saved_settings.get("schema_version") not in {1, 2, 3}:
                     raise ValueError("Unsupported tracking settings version")
-                if metadata["tracking"].get("tracker", "trackpy") not in {"trackpy", "laptrack"}:
+                if saved_settings.get("tracker", "trackpy") not in {"trackpy", "laptrack"}:
                     raise ValueError("Unsupported tracking package in saved results")
+                tracks_file = saved_settings.get("drift", {}).get("tracks_file", "tracks.parquet")
+                tracks = pd.read_parquet(path.with_name(tracks_file))
                 if not {"particle", "frame", "channel", "z", "y", "x"} <= set(tracks.columns):
                     raise ValueError(
                         "Select a saved tracking result with particle, frame and positions"
                     )
-                saved_uri = metadata.get("input_uri", "")
-                if (
-                    source_uri
-                    and saved_uri
-                    and len(
-                        {
-                            uri.rstrip("/") if "://" in uri else str(Path(uri).resolve())
-                            for uri in (source_uri, saved_uri)
-                        }
-                    )
-                    != 1
+                if not matches_source(
+                    metadata, source_uri, source.get("series"), source.get("position")
                 ):
-                    raise ValueError("Select the tracks' matching input image in Data")
+                    raise ValueError("Select the tracks' matching input image and position in Data")
             else:
                 from .tracking import link_localizations
 
-                tracks, metadata = link_localizations(
-                    path, **settings, cancelled=self._cancelled, progress=self.progress.emit
-                )
+                if scope == "full" and selected_position is not None:
+                    from localize_psf.localization_io import (
+                        ome_image_positions,
+                        position_output_dir,
+                    )
+
+                    positions = ome_image_positions(source["container_uri"])
+                    if selected_position >= len(positions):
+                        raise ValueError("The OME positions changed. Reopen the dataset in Data.")
+                    root = path.parent.parent
+                    files = [
+                        position_output_dir(root, i) / path.name for i in range(len(positions))
+                    ]
+                    missing = next((file for file in files if not file.is_file()), None)
+                    if missing is not None:
+                        raise ValueError(f"Batch localizations are missing in {missing.parent}")
+                    for index, (file, image) in enumerate(zip(files, positions, strict=True)):
+                        self.progress.emit(f"Tracking position {index + 1} of {len(files)}")
+                        result = link_localizations(
+                            file,
+                            **settings,
+                            input_uri=image.uri,
+                            series=image.series,
+                            position=image.position,
+                            cancelled=self._cancelled,
+                            progress=self.progress.emit,
+                        )
+                        if index == selected_position:
+                            tracks, metadata = result
+                    metadata = {**metadata, "positions_processed": len(files)}
+                else:
+                    tracks, metadata = link_localizations(
+                        path,
+                        **settings,
+                        input_uri=source_uri,
+                        series=source.get("series"),
+                        position=source.get("position"),
+                        cancelled=self._cancelled,
+                        progress=self.progress.emit,
+                    )
             return tracks, metadata, str(path), axes, int(metadata["tracking"]["skipped_nonfinite"])
 
         self._start(compute, f"Tracking {scope}")
@@ -1618,8 +1662,8 @@ class LocalizationWidget(QWidget):
             self.status.setText(text)
         elif self._job_kind.startswith("Tracking "):
             tracks, metadata, path, axes, skipped = cast(BatchOverlay, value)
+            settings = metadata["tracking"]
             if self._job_kind == "Tracking saved":
-                settings = metadata["tracking"]
                 tracker = settings.get("tracker", "trackpy")
                 self.tracking_package.setCurrentText(
                     "LapTrack" if tracker == "laptrack" else "Trackpy"
@@ -1630,11 +1674,13 @@ class LocalizationWidget(QWidget):
                     self.tracking_memory.setValue(settings["memory"])
                     self.tracking_adaptive_stop.setValue(settings["adaptive_stop_um"] or 0)
                     self.tracking_adaptive_step.setValue(settings.get("adaptive_step", 0.95))
+                    self.tracking_drift_correction.setChecked(
+                        settings.get("drift_correction", False)
+                    )
                 else:
                     self.tracking_max_distance.setValue(settings["max_distance_um"])
                     self.tracking_gap_frames.setValue(settings["gap_closing_missing_frames"])
                     self.tracking_workers.setValue(settings["workers"])
-                self.tracking_dimensions.setCurrentText(settings["dimensions"])
                 self.tracking_min_length.setValue(settings["min_length"])
                 self.tracking_converged.setChecked(settings["converged_only"])
                 if "frame_interval_s" in settings:
@@ -1672,10 +1718,15 @@ class LocalizationWidget(QWidget):
                 )
                 self.display.add_tracks(overlay)
             text = f"{tracks['particle'].nunique()} tracks, {len(tracks)} linked localizations."
+            if settings.get("drift_correction") and not settings.get("drift_subtracted"):
+                text += " Drift could not be estimated for the displayed tracks."
             if skipped:
                 text += f" Skipped {skipped} nonfinite centers."
             if self._job_kind == "Tracking full":
-                text += f" Saved tracks, analyses and tracking_analysis.pdf in {Path(path).parent}."
+                if "positions_processed" in metadata:
+                    text += f" Saved tracks and analyses in {metadata['positions_processed']} position folders."
+                else:
+                    text += f" Saved tracking outputs in {Path(path).parent}."
             target = (
                 self.tracking_preview_status
                 if self._job_kind == "Tracking preview"
@@ -1896,10 +1947,10 @@ class LocalizationWidget(QWidget):
     def apply_config(self, config: LocalizationConfig) -> None:
         """Restore a validated configuration without opening or executing its input URI."""
         if self._layer is not None:
-            source = self._layer.metadata.get("napari_localize_psf", {}).get(
+            source = self._layer.metadata.get("napari_localize_psf", {})
+            if config.input_uri != source.get(
                 "input_uri", self._layer.source.path or ""
-            )
-            if config.input_uri != source:
+            ) or getattr(config.preview, "position", None) != source.get("position_number"):
                 raise ValueError("Open the configuration's input image before loading its settings")
         self.model.setCurrentIndex(
             next(
@@ -1909,7 +1960,13 @@ class LocalizationWidget(QWidget):
             )
         )
         self.axes.setText(config.preview.axes)
-        self.path.setText(config.input_uri)
+        self.path.setText(
+            self._layer.metadata.get("napari_localize_psf", {}).get(
+                "container_uri", config.input_uri
+            )
+            if self._layer is not None
+            else config.input_uri
+        )
         self.blend.setChecked(config.blend_3d)
         self.median_filter.setChecked(config.ufish_median_filter)
         self.threshold.setValue(config.intensity_threshold)
@@ -1985,8 +2042,19 @@ class LocalizationWidget(QWidget):
             if self._config_path is None or not self.output.text().strip() or not config.input_uri:
                 raise ValueError("Save JSON and choose an input and output directory first")
             input_uri = config.input_uri
-            container = self._layer.metadata.get("napari_localize_psf", {}).get("container_uri")
-            if container and container != input_uri:
+            source = self._layer.metadata.get("napari_localize_psf", {})
+            container = source.get("container_uri")
+            all_positions = "position_number" in source
+            if all_positions:
+                input_uri = container
+                shape = (self._layer.data[0] if self._layer.multiscale else self._layer.data).shape
+                axes = config.preview.axes
+                full_crop = tuple(
+                    n for axis in "zyx" for n in (0, shape[axes.index(axis)] if axis in axes else 1)
+                )
+                if config.crop_zyx_px == full_crop:
+                    config = config.model_copy(update={"crop_zyx_px": None})
+            elif container and container != input_uri:
                 from localize_psf.localization_io import ome_zarr_image_paths
 
                 if ome_zarr_image_paths(container) == [input_uri]:
@@ -2002,6 +2070,8 @@ class LocalizationWidget(QWidget):
                 "--output-dir",
                 str(Path(self.output.text().strip()).resolve()),
             ]
+            if all_positions:
+                arguments.append("--all-positions")
             command = (
                 "& " + " ".join("'" + argument.replace("'", "''") + "'" for argument in arguments)
                 if sys.platform == "win32"

@@ -10,6 +10,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import trackpy as tp
 from pypdf import PdfReader
 from tracking_truth import particle_memberships
 
@@ -39,11 +40,107 @@ def test_real_linking_preserves_units_gaps_channels_and_candidate_ids(
     assert not path.with_name("tracks.parquet").exists()
 
 
-@pytest.mark.parametrize("dimensions", ["2d", "3d"])
-def test_adaptive_parameters_link_a_crowded_localization_table(localizations, dimensions):
+@pytest.mark.parametrize("localizations", ["2d", "3d"], indirect=True)
+def test_trackpy_removes_known_drift_in_each_channel(localizations, localization_memberships):
+    path, config = localizations
+    table = pq.read_table(path)
+    frame = table["candidate_timepoints"].to_numpy()
+    channel = table["candidate_channels"].to_numpy()
+    offsets = (frame * np.where(channel == 0, 1, -1))[:, None] * [0.1, 0.04, 0.03]
+    fits = np.array(table["fit_params"].to_pylist())
+    fits[:, 1] = -2
+    fits[:, 1:4] += offsets
+    table = table.set_column(
+        table.schema.get_field_index("fit_params"), "fit_params", pa.array(fits.tolist())
+    )
+    pq.write_table(table, path)
+
+    settings = dict(search_range_um=(0.3, 0.3, 0.3), memory=1, min_length=2)
+    raw, metadata = link_localizations(path, **settings)
+    assert metadata["tracking"]["drift_correction"] is False
+    tracks, metadata = link_localizations(path, **settings, drift_correction=True, save=True)
+    assert particle_memberships(tracks) == localization_memberships[1]
+    assert metadata["tracking"]["drift_correction"] is True
+    analysis = metadata["tracking"]["analysis"]
+    assert analysis["drift_subtracted"] is False
+    saved_drift = metadata["tracking"]["drift"]
+    assert saved_drift["analysis"]["drift_subtracted"] is True
+    assert saved_drift["smoothing"] == 0
+    assert saved_drift["position_unit"] == "micrometer"
+    pd.testing.assert_frame_equal(pd.read_parquet(path.with_name("tracks.parquet")), raw)
+    pd.testing.assert_frame_equal(
+        pd.read_parquet(path.with_name(saved_drift["tracks_file"])), tracks
+    )
+    for index, axis in enumerate("zyx"):
+        physical = f"{axis}um"
+        np.testing.assert_array_equal(tracks[f"{axis}_raw"], raw[axis])
+        np.testing.assert_array_equal(tracks[f"{physical}_raw"], raw[physical])
+        if axis == "z" and config.fit_model == "2d":
+            np.testing.assert_array_equal(tracks[physical], raw[physical])
+            np.testing.assert_array_equal(tracks[axis], raw[axis])
+            continue
+        initial = raw.groupby("particle")[physical].transform("first")
+        np.testing.assert_allclose(tracks[physical], initial, atol=1e-12)
+        np.testing.assert_allclose(
+            tracks[axis], (initial - config.origin_zyx_um[index]) / config.voxel_size_zyx_um[index]
+        )
+    drift = pd.read_parquet(path.with_name(saved_drift["file"]))
+    columns = saved_drift["position_columns"]
+    for channel_id, offsets in drift.groupby("channel"):
+        offsets = offsets.set_index("frame")[columns]
+        expected = offsets.index.to_numpy()[:, None] * (1 if channel_id == 0 else -1)
+        np.testing.assert_array_equal(offsets.index, [1, 2, 3, 4])
+        np.testing.assert_allclose(offsets["xum"], expected[:, 0] * 0.1)
+        rows = raw.loc[raw["channel"] == channel_id].astype(dict.fromkeys(columns, "float64"))
+        replayed = tp.subtract_drift(rows, offsets)
+        corrected = tracks.loc[tracks["channel"] == channel_id].set_index(["frame", "particle"])
+        pd.testing.assert_frame_equal(
+            replayed[columns].sort_index(), corrected[columns].sort_index()
+        )
+
+    raw_steps = pd.read_parquet(path.with_name("step_sizes.parquet"))
+    np.testing.assert_allclose(raw_steps["dx_um"].abs(), 0.1)
+    steps = pd.read_parquet(path.with_name("drift_corrected_step_sizes.parquet"))
+    step_columns = ["dy_um", "dx_um"] if config.fit_model == "2d" else ["dz_um", "dy_um", "dx_um"]
+    np.testing.assert_allclose(steps[step_columns], 0, atol=1e-12)
+    for result in (analysis, saved_drift["analysis"]):
+        assert all(path.with_name(name).is_file() for name in result["files"])
+        report = PdfReader(path.with_name(result["report_file"]))
+        assert len(report.pages) == 2 * result["report_pages_per_channel"]
+        titles = [page.extract_text() for page in report.pages]
+        assert any("Step-size distribution: z" in title for title in titles) == (
+            config.fit_model == "3d"
+        )
+    diagnostics = PdfReader(path.with_name(saved_drift["diagnostics_file"]))
+    assert len(diagnostics.pages) == 2
+    for channel_id, page in enumerate(diagnostics.pages):
+        text = page.extract_text()
+        assert f"Channel {channel_id}" in text
+        assert "Raw position cloud" in text
+        assert "Drift-corrected position cloud" in text
+        assert "Estimated ensemble drift" in text
+
+    one_frame, metadata = link_localizations(
+        path, first_frame=1, last_frame=1, min_length=1, drift_correction=True, save=True
+    )
+    assert metadata["tracking"]["drift_subtracted"] is False
+    np.testing.assert_array_equal(one_frame["xum"], one_frame["xum_raw"])
+    assert pd.read_parquet(path.with_name(saved_drift["file"])).empty
+    empty_diagnostics = PdfReader(path.with_name(saved_drift["diagnostics_file"]))
+    assert "No drift estimate" in empty_diagnostics.pages[0].extract_text()
+
+    _, metadata = link_localizations(path, **settings, save=True)
+    assert "drift" not in metadata["tracking"]
+    assert not path.with_name(saved_drift["file"]).exists()
+    assert not path.with_name(saved_drift["tracks_file"]).exists()
+    pd.testing.assert_frame_equal(pd.read_parquet(path.with_name("tracks.parquet")), raw)
+
+
+@pytest.mark.parametrize("localizations", ["2d", "3d"], indirect=True)
+def test_adaptive_parameters_link_a_crowded_localization_table(localizations):
     from trackpy import SubnetOversizeException
 
-    path, _ = localizations
+    path, config = localizations
     metadata = pq.read_schema(path).metadata
     # Simulated contracting-grid coordinates from Trackpy's adaptive-search
     # tutorial challenge the real linker through the plugin's Parquet adapter.
@@ -62,12 +159,11 @@ def test_adaptive_parameters_link_a_crowded_localization_table(localizations, di
         }
     ).replace_schema_metadata(metadata)
     pq.write_table(table, path)
-    ranges = (0.2 if dimensions == "2d" else 1.9, 0.95, 0.95)
+    ranges = (0.2 if config.fit_model == "2d" else 1.9, 0.95, 0.95)
     with pytest.raises(SubnetOversizeException):
-        link_localizations(path, dimensions=dimensions, search_range_um=ranges, min_length=2)
+        link_localizations(path, search_range_um=ranges, min_length=2)
     fine, settings = link_localizations(
         path,
-        dimensions=dimensions,
         search_range_um=ranges,
         min_length=2,
         adaptive_stop_um=0.56,
@@ -79,7 +175,6 @@ def test_adaptive_parameters_link_a_crowded_localization_table(localizations, di
     assert settings["tracking"]["adaptive_step"] == 0.99
     coarse, _ = link_localizations(
         path,
-        dimensions=dimensions,
         search_range_um=ranges,
         min_length=2,
         adaptive_stop_um=0.56,
@@ -89,8 +184,14 @@ def test_adaptive_parameters_link_a_crowded_localization_table(localizations, di
     assert not path.with_name("tracking.json").exists()
 
 
-@pytest.mark.parametrize("frame_interval_s", [None, 0.02])
-def test_frame_selection_minimum_length_empty_and_saved_results(localizations, frame_interval_s):
+@pytest.mark.parametrize(
+    "localizations, frame_interval_s, step_components",
+    [("3d", None, "rzyx"), ("3d", 0.02, "rzyx"), ("2d", 0.02, "ryx")],
+    indirect=["localizations"],
+)
+def test_frame_selection_minimum_length_empty_and_saved_results(
+    localizations, frame_interval_s, step_components
+):
     path, config = localizations
     preview, metadata = link_localizations(
         path,
@@ -121,13 +222,14 @@ def test_frame_selection_minimum_length_empty_and_saved_results(localizations, f
     assert metadata["tracking"]["first_frame"] is None
     assert metadata["tracking"]["channel"] == 1
     assert metadata["tracking"]["frame_interval_s"] == frame_interval_s
+    assert metadata["tracking"]["dimensions"] == config.fit_model
     analysis = metadata["tracking"]["analysis"]
     assert len(analysis["files"]) == 4
     reader = PdfReader(path.with_name(analysis["report_file"]))
-    assert len(reader.pages) == 6
+    assert len(reader.pages) == analysis["report_pages_per_channel"] == len(step_components) + 2
     page_index = 0
     for kind in ("Step-size distribution", "Ensemble MSD", "Individual MSDs"):
-        for component in "rzyx" if kind == "Step-size distribution" else "r":
+        for component in step_components if kind == "Step-size distribution" else "r":
             title = (
                 f"{kind}: {component} (channel 1)"
                 if kind == "Step-size distribution"
@@ -290,8 +392,10 @@ def test_empty_analysis_and_cancelled_analysis_preserve_saved_files(localization
     assert len(PdfReader(path.with_name("tracking_analysis.pdf")).pages) == 6
 
 
-@pytest.mark.parametrize("dimensions, expected_tracks", [("2d", 1), ("3d", 0)])
-def test_dimensional_selection_uses_physical_positions(localizations, dimensions, expected_tracks):
+@pytest.mark.parametrize(
+    "localizations, expected_tracks", [("2d", 1), ("3d", 0)], indirect=["localizations"]
+)
+def test_saved_fit_model_selects_physical_positions(localizations, expected_tracks):
     path, _ = localizations
     table = pq.read_table(path).slice(0, 2)
     parameters = np.asarray(table["fit_params"].to_pylist())
@@ -300,9 +404,7 @@ def test_dimensional_selection_uses_physical_positions(localizations, dimensions
         table.schema.get_field_index("fit_params"), "fit_params", pa.array(parameters.tolist())
     )
     pq.write_table(table, path)
-    tracks, _ = link_localizations(
-        path, search_range_um=(0.2, 0.3, 0.3), dimensions=dimensions, min_length=2
-    )
+    tracks, _ = link_localizations(path, search_range_um=(0.2, 0.3, 0.3), min_length=2)
     assert tracks["particle"].nunique() == expected_tracks
 
 
