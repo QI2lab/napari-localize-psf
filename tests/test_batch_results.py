@@ -162,6 +162,55 @@ def test_batch_scope_selection_and_empty_overlay(viewer, qtbot, batch_results):
     assert len(viewer.layers[-1].features.columns) > 0
 
 
+def test_batch_overlay_can_use_a_relocated_source(viewer, qtbot, batch_results):
+    from yaozarrs import DimSpec, v05
+    from yaozarrs.write.v05 import write_image
+
+    output, image, spacing, origin, original_path = batch_results
+    counts = np.broadcast_to(image, (3, 2, *image.shape))
+    dims = [DimSpec(name="t", size=3), DimSpec(name="c", size=2)] + [
+        DimSpec(name=axis, size=size, scale=scale, unit="micrometer")
+        for axis, size, scale in zip("zyx", image.shape, spacing, strict=True)
+    ]
+    pyramid = v05.Multiscale.from_dims(dims)
+    pyramid.datasets[0].coordinateTransformations.append(
+        v05.TranslationTransformation(translation=[0, 0, *origin])
+    )
+    write_image(original_path, v05.Image(multiscales=[pyramid]), [counts], writer="tensorstore")
+    relocated = original_path.parent / "relocated" / original_path.name
+    relocated.parent.mkdir()
+    original_path.rename(relocated)
+
+    widget = LocalizationWidget(viewer)
+    qtbot.addWidget(widget)
+    widget.path.setText(str(relocated))
+    widget._open()
+    assert widget.layers.count() == 2, widget.status.text()
+    assert widget.layers.currentData().metadata["napari_localize_psf"]["input_uri"] == str(
+        relocated
+    )
+    widget.results_path.setText(str(output))
+    widget.results_button.click()
+    qtbot.waitUntil(lambda: not widget._busy, timeout=10000)
+    assert str(original_path) in widget.results_status.text()
+    assert not any(isinstance(layer, Points) for layer in viewer.layers)
+
+    widget.results_use_moved_source.setChecked(True)
+    widget.results_button.click()
+    qtbot.waitUntil(lambda: not widget._busy, timeout=10000)
+    overlay = viewer.layers[-1]
+    assert isinstance(overlay, Points), widget.results_status.text()
+    features, metadata = read_localizations(output, channel=0)
+    assert overlay.features.equals(features)
+    assert overlay.metadata["configuration"] == metadata
+
+    widget.results_path.setText(str(output / "localizations.parquet"))
+    assert not widget.results_use_moved_source.isChecked()
+    widget.results_use_moved_source.setChecked(True)
+    widget.layers.setCurrentIndex(1)
+    assert not widget.results_use_moved_source.isChecked()
+
+
 def test_unavailable_and_invalid_results_do_not_publish_overlays(viewer, qtbot, batch_results):
     output, image, _, _, input_path = batch_results
     widget = LocalizationWidget(viewer)

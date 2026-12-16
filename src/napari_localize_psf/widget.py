@@ -511,6 +511,14 @@ class LocalizationWidget(QWidget):
         button = QPushButton("Choose results")
         button.clicked.connect(self._choose_results)
         form.addRow(button)
+        self.results_use_moved_source = QCheckBox("Use selected image for moved results")
+        self.results_use_moved_source.setToolTip(
+            "Enable when the image selected in Data is the original input at a new path."
+        )
+        self.results_path.textChanged.connect(
+            lambda: self.results_use_moved_source.setChecked(False)
+        )
+        form.addRow(self.results_use_moved_source)
         self.results_all_timepoints = QCheckBox("All timepoints")
         self.results_all_timepoints.setChecked(True)
         self.results_timepoint = QSpinBox()
@@ -788,6 +796,7 @@ class LocalizationWidget(QWidget):
             for name in _SOURCE_EVENTS:
                 getattr(self._layer.events, name).disconnect(self._source_changed)
         self._layer = self.layers.currentData()
+        self.results_use_moved_source.setChecked(False)
         if self._layer is None:
             self._invalidate_data()
             self._results_available()
@@ -1344,6 +1353,7 @@ class LocalizationWidget(QWidget):
             )
             source = layer.metadata.get("napari_localize_psf", {})
             source_uri = source.get("input_uri", layer.source.path or "")
+            allow_moved_source = self.results_use_moved_source.isChecked()
         except Exception as error:
             self.results_status.setText(str(error))
             self._errored(error)
@@ -1353,12 +1363,17 @@ class LocalizationWidget(QWidget):
             from localize_psf.localization_io import read_localizations
 
             features, metadata = read_localizations(path, timepoint=timepoint, channel=channel)
+            series, position = source.get("series"), source.get("position")
             if not matches_source(
-                metadata, source_uri, source.get("series"), source.get("position")
+                metadata, source_uri, series, position, allow_moved_source=allow_moved_source
             ):
-                raise ValueError(
-                    "Select the batch results' matching input image and position in Data"
-                )
+                message = "Select the batch results' matching input image and position in Data."
+                if matches_source(metadata, source_uri, series, position, allow_moved_source=True):
+                    message += (
+                        f" The saved input is {metadata['input_uri']}. If it moved, enable "
+                        "Use selected image for moved results."
+                    )
+                raise ValueError(message)
             finite = np.isfinite(features[["z", "y", "x"]].to_numpy()).all(axis=1)
             return (
                 features.loc[finite].reset_index(drop=True),

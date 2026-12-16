@@ -23,13 +23,18 @@ __all__ = [
 
 
 def matches_source(
-    metadata: Mapping[str, object], uri: str, series: int | None, position: int | None
+    metadata: Mapping[str, object],
+    uri: str,
+    series: int | None,
+    position: int | None,
+    *,
+    allow_moved_source: bool = False,
 ) -> bool:
-    """Match saved image identity, including TIFF series and a leading P index."""
+    """Match saved source identity, allowing an explicit override of the URI check."""
     if not uri and series is None and position is None:
         return True
     saved_uri = metadata.get("input_uri")
-    if uri and isinstance(saved_uri, str) and saved_uri:
+    if not allow_moved_source and uri and isinstance(saved_uri, str) and saved_uri:
         paths = {
             path.rstrip("/") if "://" in path else str(Path(path).resolve())
             for path in (uri, saved_uri)
