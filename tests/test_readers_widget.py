@@ -287,7 +287,8 @@ def test_store_root_opens_highest_resolution_without_xml(
         quoted_input = "'" + str(batch_input).replace("'", "''") + "'"
         assert f"{quoted_input} '--metadata' " in command
     else:
-        assert shlex.split(command)[3] == str(batch_input)
+        assert shlex.split(command)[1:4] == ["-I", "-m", "localize_psf.batch"]
+        assert shlex.split(command)[4] == str(batch_input)
     assert command == QApplication.clipboard().text()
     assert ("--all-positions" in command) == (positions > 1)
     assert LocalizationConfig.load(settings).input_uri == config.input_uri
