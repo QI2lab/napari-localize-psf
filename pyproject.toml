@@ -52,6 +52,7 @@ test = [
     "typer>=0.16,<1",
     "trackpy>=0.7",
     "yaozarrs[io,write-tensorstore] @ git+https://github.com/imaging-formats/yaozarrs.git@main",
+    "zarr>=3,<4",
 ]
 
 [tool.uv]

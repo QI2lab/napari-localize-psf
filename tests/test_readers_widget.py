@@ -61,10 +61,7 @@ def test_tiff_reader_and_widget_configuration(viewer, qtbot, tmp_path):
 
 def test_split_file_ome_tiff_positions_share_one_selectable_layer(viewer, qtbot, tmp_path):
     paths = [tmp_path / f"position-{index}.ome.tif" for index in range(2)]
-    images = [
-        np.full((3, 20, 24), index, dtype=np.uint16)
-        for index in range(len(paths))
-    ]
+    images = [np.full((3, 20, 24), index, dtype=np.uint16) for index in range(len(paths))]
     for path, image in zip(paths, images, strict=True):
         tifffile.imwrite(
             path,
@@ -100,9 +97,7 @@ def test_split_file_ome_tiff_positions_share_one_selectable_layer(viewer, qtbot,
 
 def test_ome_tiff_r_axis_positions_are_selectable(viewer, qtbot, tmp_path):
     path = tmp_path / "r-axis.ome.tif"
-    images = np.stack(
-        [np.full((3, 20, 24), index, dtype=np.uint16) for index in range(2)]
-    )
+    images = np.stack([np.full((3, 20, 24), index, dtype=np.uint16) for index in range(2)])
     tifffile.imwrite(
         path,
         images,

@@ -96,10 +96,7 @@ def fit_window_rectangles(
 def open_images(viewer: Viewer, path: str | list[str]) -> list[Image]:
     """Open one image layer per position and channel, keeping TCZYX axes per image."""
     if isinstance(path, list) and len(path) > 1:
-        return [
-            viewer.add_image(data, **attributes)
-            for data, attributes, _ in read_ome_tiff(path)
-        ]
+        return [viewer.add_image(data, **attributes) for data, attributes, _ in read_ome_tiff(path)]
     return [
         layer
         for layer in viewer.open(path, plugin="napari-localize-psf")
@@ -144,9 +141,7 @@ def read_ome_tiff(
             return layers
         (path,) = path
     positions = (
-        [ImagePosition(path, series, position)]
-        if series is not None
-        else ome_image_positions(path)
+        [ImagePosition(path, series, position)] if series is not None else ome_image_positions(path)
     )
     r_positions = None
     with tifffile.TiffFile(path) as stored:
@@ -181,19 +176,13 @@ def read_ome_tiff(
             ome = ElementTree.fromstring(stored.ome_metadata)
             images = [element for element in ome if element.tag.endswith("Image")]
             image_index = (
-                source.position
-                if r_axis and len(images) == series.shape[0]
-                else source.series
+                source.position if r_axis and len(images) == series.shape[0] else source.series
             )
             pixels_element = next(
                 element for element in images[image_index] if element.tag.endswith("Pixels")
             )
             pixels = pixels_element.attrib
-            planes = [
-                element.attrib
-                for element in pixels_element
-                if element.tag.endswith("Plane")
-            ]
+            planes = [element.attrib for element in pixels_element if element.tag.endswith("Plane")]
             if axes.startswith(("p", "r")):
                 if source.position is None and levels[0].shape[0] == 1:
                     position = 0
@@ -214,9 +203,7 @@ def read_ome_tiff(
                     planes = [
                         plane
                         for plane in planes
-                        if np.ravel_multi_index(
-                            [int(plane[f"The{axis}"]) for axis in order], sizes
-                        )
+                        if np.ravel_multi_index([int(plane[f"The{axis}"]) for axis in order], sizes)
                         // planes_per_position
                         == position
                     ]
@@ -252,11 +239,7 @@ def read_ome_tiff(
                 translations = [
                     float(plane[f"Position{axis}"])
                     * unit_factors[plane.get(f"Position{axis}Unit", "µm")]
-                    - (
-                        int(plane.get("TheZ", 0)) * spacing[0]
-                        if axis == "Z" and "z" in axes
-                        else 0
-                    )
+                    - (int(plane.get("TheZ", 0)) * spacing[0] if axis == "Z" and "z" in axes else 0)
                     for plane in planes
                     if f"Position{axis}" in plane
                 ]
@@ -271,9 +254,7 @@ def read_ome_tiff(
                 calibrated_axes="".join(
                     axis.lower() for axis in "ZYX" if f"PhysicalSize{axis}" in pixels
                 ),
-                time_scale=float(pixels["TimeIncrement"])
-                if "TimeIncrement" in pixels
-                else 1,
+                time_scale=float(pixels["TimeIncrement"]) if "TimeIncrement" in pixels else 1,
                 time_unit=pixels.get("TimeIncrementUnit", "s"),
             )
         axes = info["axes"]
@@ -337,7 +318,9 @@ class _IndexedArray:
         self.array = array
         self.selection = selection
         self.shape = tuple(
-            size for size, index in zip(array.shape, selection, strict=True) if not isinstance(index, int)
+            size
+            for size, index in zip(array.shape, selection, strict=True)
+            if not isinstance(index, int)
         )
         self.ndim = len(self.shape)
         self.size = int(np.prod(self.shape))
