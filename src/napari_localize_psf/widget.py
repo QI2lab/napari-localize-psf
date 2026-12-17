@@ -2185,12 +2185,9 @@ class LocalizationWidget(QWidget):
             source = self._layer.metadata.get("napari_localize_psf", {})
             container = source.get("container_uri")
             position_files = source.get("position_files")
+            r_axis_positions = bool(source.get("position_selectors"))
             all_positions = "position_number" in source
-            if source.get("position_selectors"):
-                raise ValueError(
-                    "The upstream batch runner does not yet support this OME-TIFF position axis"
-                )
-            if all_positions and not position_files:
+            if all_positions and (not position_files or r_axis_positions):
                 input_uri = container
             if all_positions:
                 shape = (self._layer.data[0] if self._layer.multiscale else self._layer.data).shape
@@ -2207,7 +2204,7 @@ class LocalizationWidget(QWidget):
                     input_uri = container
             config.save(self._config_path)
             output_root = Path(self.output.text().strip()).resolve()
-            if position_files:
+            if position_files and not r_axis_positions:
                 from localize_psf.localization_io import position_output_dir
 
                 commands = []

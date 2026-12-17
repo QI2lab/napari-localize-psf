@@ -155,12 +155,12 @@ def read_ome_tiff(
             for series_index, series in enumerate(stored.series)
             if series.axes.startswith("R")
         ]
-        if len(positions) == 1 and len(r_series) == 1:
+        if len(r_series) == 1:
             series_index, series = r_series[0]
             r_positions = [
                 ImagePosition(path, series_index, position) for position in range(series.shape[0])
             ]
-            if positions[0].position is None:
+            if position is None:
                 positions = r_positions[:1]
     layers = []
     for index, source in enumerate(positions):

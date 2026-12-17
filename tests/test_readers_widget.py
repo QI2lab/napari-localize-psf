@@ -122,6 +122,13 @@ def test_ome_tiff_r_axis_positions_are_selectable(viewer, qtbot, tmp_path):
     np.testing.assert_array_equal(layer.data[0], images[1, 0])
     assert widget.current_config().preview.position == 1
 
+    widget._config_path = tmp_path / "settings.json"
+    widget.output.setText(str(tmp_path / "output"))
+    widget._copy_batch_command()
+    command = widget.command_view.toPlainText()
+    assert str(path) in command and "--all-positions" in command
+    assert "position_000" not in command
+
 
 def test_pyramidal_ome_tiff_reader_preserves_resolution_levels(viewer, tmp_path):
     path = tmp_path / "pyramid.ome.tif"
