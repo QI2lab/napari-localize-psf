@@ -277,6 +277,7 @@ def test_copy_command_quotes_paths_and_saves_current_settings(
     else:
         assert shlex.split(command) == [
             sys.executable,
+            "-I",
             "-m",
             "localize_psf.batch",
             str(image_path),

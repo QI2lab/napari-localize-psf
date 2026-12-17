@@ -2211,6 +2211,7 @@ class LocalizationWidget(QWidget):
                 for index, source_path in enumerate(position_files):
                     arguments = [
                         sys.executable,
+                        "-I",
                         "-m",
                         "localize_psf.batch",
                         str(Path(source_path).resolve()),
@@ -2232,6 +2233,7 @@ class LocalizationWidget(QWidget):
             else:
                 arguments = [
                     sys.executable,
+                    "-I",
                     "-m",
                     "localize_psf.batch",
                     input_uri if "://" in input_uri else str(Path(input_uri).resolve()),
