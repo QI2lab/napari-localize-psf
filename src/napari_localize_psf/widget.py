@@ -65,6 +65,7 @@ from .data import (
     layer_frame_interval,
     open_images,
     prepare_preview,
+    read_ome_tiff,
     source_coordinates,
 )
 from .display import DisplayControls
@@ -125,6 +126,8 @@ class LocalizationWidget(QWidget):
         self._source_error: str | None = None
         self._config_path: Path | None = None
         self._directory_source: Path | None = None
+        self._position_files: list[str] = []
+        self._pending_position_files: list[str] | None = None
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)
@@ -190,6 +193,9 @@ class LocalizationWidget(QWidget):
         self.layers = QComboBox()
         self.layers.currentIndexChanged.connect(self._select_layer)
         form.addRow("Image layer", self.layers)
+        self.position_selector = QComboBox()
+        self.position_selector.currentIndexChanged.connect(self._select_position)
+        form.addRow("Position", self.position_selector)
         self.axes = QLineEdit("zyx")
         self.axes.editingFinished.connect(self._refresh_geometry)
         form.addRow("Layer axes", self.axes)
@@ -799,6 +805,9 @@ class LocalizationWidget(QWidget):
         self._layer = self.layers.currentData()
         self.results_use_moved_source.setChecked(False)
         if self._layer is None:
+            self._position_files = []
+            self.position_selector.clear()
+            self.position_selector.setEnabled(False)
             self._invalidate_data()
             self._results_available()
             self._preferences.end_source_change()
@@ -814,7 +823,16 @@ class LocalizationWidget(QWidget):
             else {2: "yx", 3: "zyx", 4: "tzyx", 5: "tczyx"}.get(layer.ndim, "")
         )
         metadata = layer.metadata.get("napari_localize_psf", {})
-        if "position_number" in metadata:
+        self._position_files = metadata.get("position_files", [])
+        self.position_selector.blockSignals(True)
+        self.position_selector.clear()
+        for index, source_path in enumerate(self._position_files):
+            self.position_selector.addItem(f"Position {index + 1}: {Path(source_path).name}")
+        if self._position_files:
+            self.position_selector.setCurrentIndex(metadata["position_number"])
+        self.position_selector.setEnabled(len(self._position_files) > 1)
+        self.position_selector.blockSignals(False)
+        if "position_number" in metadata and "container_uri" in metadata:
             hidden = set()
             for image in self.viewer.layers:
                 other = image.metadata.get("napari_localize_psf", {})
@@ -829,10 +847,18 @@ class LocalizationWidget(QWidget):
                 if overlay.metadata.get("source_layer") in hidden:
                     overlay.visible = False
             layer.visible = True
+        self.path.setReadOnly(bool(self._position_files))
         self.path.setText(
-            metadata.get("container_uri", metadata.get("input_uri", layer.source.path or ""))
+            f"{len(self._position_files)} OME-TIFF positions"
+            if self._position_files
+            else metadata.get("container_uri", metadata.get("input_uri", layer.source.path or ""))
         )
-        source = metadata.get("container_uri", layer.source.path or metadata.get("input_uri", ""))
+        self.path.setToolTip("\n".join(self._position_files))
+        source = (
+            self._position_files[0]
+            if self._position_files
+            else metadata.get("container_uri", layer.source.path or metadata.get("input_uri", ""))
+        )
         if source and "://" not in source:
             dataset = Path(source).expanduser().absolute()
             # Nested OME-Zarr image groups share the store's parent directory.
@@ -857,6 +883,44 @@ class LocalizationWidget(QWidget):
         self._refresh_geometry()
         self._results_available()
         self._preferences.end_source_change()
+
+    def _select_position(self, index: int) -> None:
+        """Replace the active TIFF data when selecting a split-file position."""
+        if not self._position_files or not 0 <= index < len(self._position_files):
+            return
+        try:
+            source = self._layer.metadata.get("napari_localize_psf", {})
+            selectors = source.get("position_selectors", [])
+            replacements = {
+                attributes["metadata"]["napari_localize_psf"]["source_channel"]: (
+                    data,
+                    attributes,
+                )
+                for data, attributes, _ in read_ome_tiff(
+                    self._position_files[index],
+                    **(selectors[index] if selectors else {}),
+                )
+            }
+            for layer in self.viewer.layers:
+                source = layer.metadata.get("napari_localize_psf", {})
+                if source.get("position_files") != self._position_files:
+                    continue
+                data, attributes = replacements[source["source_channel"]]
+                layer.data = data
+                for name in ("axis_labels", "scale", "translate", "units"):
+                    setattr(layer, name, attributes[name])
+                layer.name = attributes["name"]
+                layer.metadata = {
+                    **layer.metadata,
+                    "napari_localize_psf": {
+                        **attributes["metadata"]["napari_localize_psf"],
+                        "position_number": index,
+                        "position_files": self._position_files,
+                    },
+                }
+            self._select_layer()
+        except Exception as error:
+            self._errored(error)
 
     def _source_changed(self, *args: object) -> None:
         """Invalidate cached data and calibration after edits to the source layer."""
@@ -1924,14 +1988,16 @@ class LocalizationWidget(QWidget):
             self.weights.setCurrentText(path)
 
     def _choose_tiff(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
+        paths, _ = QFileDialog.getOpenFileNames(
             self,
             "Open OME-TIFF",
             str(self._directory_source.parent) if self._directory_source else "",
             "TIFF (*.tif *.tiff)",
         )
-        if path:
-            self.path.setText(path)
+        if paths:
+            self.path.setReadOnly(False)
+            self.path.setText(paths[0])
+            self._pending_position_files = paths
             self._open()
 
     def _choose_zarr(self) -> None:
@@ -1941,6 +2007,7 @@ class LocalizationWidget(QWidget):
             str(self._directory_source.parent) if self._directory_source else "",
         )
         if path:
+            self.path.setReadOnly(False)
             self.path.setText(path)
             self._open()
 
@@ -1949,7 +2016,13 @@ class LocalizationWidget(QWidget):
             # Readers insert layers before the adapter finishes source metadata.
             # Select only prepared layers so temporary defaults are not saved.
             with self.viewer.layers.events.inserted.blocker(self._refresh_layers):
-                images = open_images(self.viewer, self.path.text().strip())
+                path = self._pending_position_files or (
+                    self._position_files
+                    if self.path.isReadOnly() and self._position_files
+                    else self.path.text().strip()
+                )
+                self._pending_position_files = None
+                images = open_images(self.viewer, path)
             if not images:
                 raise ValueError("The reader returned no image layers")
             preferred = self._preferences.preferred_layer(images)
@@ -2111,9 +2184,15 @@ class LocalizationWidget(QWidget):
             input_uri = config.input_uri
             source = self._layer.metadata.get("napari_localize_psf", {})
             container = source.get("container_uri")
+            position_files = source.get("position_files")
             all_positions = "position_number" in source
-            if all_positions:
+            if source.get("position_selectors"):
+                raise ValueError(
+                    "The upstream batch runner does not yet support this OME-TIFF position axis"
+                )
+            if all_positions and not position_files:
                 input_uri = container
+            if all_positions:
                 shape = (self._layer.data[0] if self._layer.multiscale else self._layer.data).shape
                 axes = config.preview.axes
                 full_crop = tuple(
@@ -2121,29 +2200,57 @@ class LocalizationWidget(QWidget):
                 )
                 if config.crop_zyx_px == full_crop:
                     config = config.model_copy(update={"crop_zyx_px": None})
-            elif container and container != input_uri:
+            elif not position_files and container and container != input_uri:
                 from localize_psf.localization_io import ome_zarr_image_paths
 
                 if ome_zarr_image_paths(container) == [input_uri]:
                     input_uri = container
             config.save(self._config_path)
-            arguments = [
-                sys.executable,
-                "-m",
-                "localize_psf.batch",
-                input_uri if "://" in input_uri else str(Path(input_uri).resolve()),
-                "--metadata",
-                str(self._config_path.resolve()),
-                "--output-dir",
-                str(Path(self.output.text().strip()).resolve()),
-            ]
-            if all_positions:
-                arguments.append("--all-positions")
-            command = (
-                "& " + " ".join("'" + argument.replace("'", "''") + "'" for argument in arguments)
-                if sys.platform == "win32"
-                else shlex.join(arguments)
-            )
+            output_root = Path(self.output.text().strip()).resolve()
+            if position_files:
+                from localize_psf.localization_io import position_output_dir
+
+                commands = []
+                for index, source_path in enumerate(position_files):
+                    arguments = [
+                        sys.executable,
+                        "-m",
+                        "localize_psf.batch",
+                        str(Path(source_path).resolve()),
+                        "--metadata",
+                        str(self._config_path.resolve()),
+                        "--output-dir",
+                        str(position_output_dir(output_root, index)),
+                    ]
+                    if sys.platform == "win32":
+                        command = "& " + " ".join(
+                            "'" + argument.replace("'", "''") + "'" for argument in arguments
+                        )
+                        if index < len(position_files) - 1:
+                            command += "; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
+                    else:
+                        command = shlex.join(arguments)
+                    commands.append(command)
+                command = " && ".join(commands) if sys.platform != "win32" else "; ".join(commands)
+            else:
+                arguments = [
+                    sys.executable,
+                    "-m",
+                    "localize_psf.batch",
+                    input_uri if "://" in input_uri else str(Path(input_uri).resolve()),
+                    "--metadata",
+                    str(self._config_path.resolve()),
+                    "--output-dir",
+                    str(output_root),
+                ]
+                if all_positions:
+                    arguments.append("--all-positions")
+                command = (
+                    "& "
+                    + " ".join("'" + argument.replace("'", "''") + "'" for argument in arguments)
+                    if sys.platform == "win32"
+                    else shlex.join(arguments)
+                )
             self.config_view.setPlainText(config.model_dump_json(indent=2))
             self.command_view.setPlainText(command)
             QApplication.clipboard().setText(command)

@@ -59,6 +59,70 @@ def test_tiff_reader_and_widget_configuration(viewer, qtbot, tmp_path):
     assert widget.batch_button.text() == "Copy batch command"
 
 
+def test_split_file_ome_tiff_positions_share_one_selectable_layer(viewer, qtbot, tmp_path):
+    paths = [tmp_path / f"position-{index}.ome.tif" for index in range(2)]
+    images = [
+        np.full((3, 20, 24), index, dtype=np.uint16)
+        for index in range(len(paths))
+    ]
+    for path, image in zip(paths, images, strict=True):
+        tifffile.imwrite(
+            path,
+            image,
+            ome=True,
+            photometric="minisblack",
+            metadata={"axes": "TYX", "PhysicalSizeY": 0.2, "PhysicalSizeX": 0.1},
+        )
+
+    layers = open_images(viewer, [str(path) for path in paths])
+
+    assert len(layers) == 1
+    widget = LocalizationWidget(viewer)
+    qtbot.addWidget(widget)
+    layer = layers[0]
+    assert widget.position_selector.count() == 2
+    np.testing.assert_array_equal(layer.data, images[0])
+    widget.position_selector.setCurrentIndex(1)
+    assert len(layers) == 1
+    np.testing.assert_array_equal(layer.data, images[1])
+    config = widget.current_config()
+    assert config.input_uri == str(paths[1])
+    assert config.preview.position == 1
+
+    widget._config_path = tmp_path / "settings.json"
+    widget.output.setText(str(tmp_path / "output"))
+    widget._copy_batch_command()
+    command = widget.command_view.toPlainText()
+    assert all(str(path) in command for path in paths)
+    assert "position_000" in command and "position_001" in command
+    assert "--all-positions" not in command
+
+
+def test_ome_tiff_r_axis_positions_are_selectable(viewer, qtbot, tmp_path):
+    path = tmp_path / "r-axis.ome.tif"
+    images = np.stack(
+        [np.full((3, 20, 24), index, dtype=np.uint16) for index in range(2)]
+    )
+    tifffile.imwrite(
+        path,
+        images,
+        ome=True,
+        photometric="minisblack",
+        metadata={"axes": "RTYX", "PhysicalSizeY": 0.2, "PhysicalSizeX": 0.1},
+    )
+    with tifffile.TiffFile(path) as stored:
+        assert stored.series[0].axes == "RTYX"
+
+    (layer,) = viewer.open(str(path), plugin="napari-localize-psf")
+    widget = LocalizationWidget(viewer)
+    qtbot.addWidget(widget)
+    assert widget.position_selector.count() == 2
+    np.testing.assert_array_equal(layer.data[0], images[0, 0])
+    widget.position_selector.setCurrentIndex(1)
+    np.testing.assert_array_equal(layer.data[0], images[1, 0])
+    assert widget.current_config().preview.position == 1
+
+
 def test_pyramidal_ome_tiff_reader_preserves_resolution_levels(viewer, tmp_path):
     path = tmp_path / "pyramid.ome.tif"
     fine = np.arange(3 * 30 * 40, dtype=np.uint16).reshape(3, 30, 40)
