@@ -7,11 +7,12 @@ from localize_psf.fit_psf import gaussian3d_psf_model
 from localize_psf.localization_io import read_localizations, save_localizations
 from localize_psf.localize import get_coords, prepare_rois
 from localize_psf.rois import get_centered_rois, get_roi_size
-from napari.layers import Points
+from napari.layers import Points, Tracks
 from napari.utils.transforms import Affine
 from simulator import gaussian_image
 
 from napari_localize_psf.config import LocalizationConfig
+from napari_localize_psf.tracking import link_localizations
 from napari_localize_psf.widget import LocalizationWidget
 
 pytestmark = pytest.mark.integration
@@ -160,6 +161,72 @@ def test_batch_scope_selection_and_empty_overlay(viewer, qtbot, batch_results):
     assert len(viewer.layers[-1].data) == 0
     assert "Showing 0" in widget.results_status.text()
     assert len(viewer.layers[-1].features.columns) > 0
+
+
+def test_batch_overlay_can_use_a_relocated_source(viewer, qtbot, batch_results):
+    from yaozarrs import DimSpec, v05
+    from yaozarrs.write.v05 import write_image
+
+    output, image, spacing, origin, original_path = batch_results
+    counts = np.broadcast_to(image, (3, 2, *image.shape))
+    dims = [DimSpec(name="t", size=3), DimSpec(name="c", size=2)] + [
+        DimSpec(name=axis, size=size, scale=scale, unit="micrometer")
+        for axis, size, scale in zip("zyx", image.shape, spacing, strict=True)
+    ]
+    pyramid = v05.Multiscale.from_dims(dims)
+    pyramid.datasets[0].coordinateTransformations.append(
+        v05.TranslationTransformation(translation=[0, 0, *origin])
+    )
+    write_image(original_path, v05.Image(multiscales=[pyramid]), [counts], writer="tensorstore")
+    tracks, _ = link_localizations(
+        output, input_uri=str(original_path), channel=0, min_length=2, save=True
+    )
+    relocated = original_path.parent / "relocated" / original_path.name
+    relocated.parent.mkdir()
+    original_path.rename(relocated)
+    output = output.rename(relocated.parent / output.name)
+
+    widget = LocalizationWidget(viewer)
+    qtbot.addWidget(widget)
+    widget.path.setText(str(relocated))
+    widget._open()
+    assert widget.layers.count() == 2, widget.status.text()
+    assert widget.layers.currentData().metadata["napari_localize_psf"]["input_uri"] == str(
+        relocated
+    )
+    config = widget.current_config().model_copy(update={"input_uri": str(original_path)})
+    widget.apply_config(config)
+    assert widget.path.text() == str(relocated)
+    widget.results_path.setText(str(output))
+    widget.results_button.click()
+    qtbot.waitUntil(lambda: not widget._busy, timeout=10000)
+    overlay = viewer.layers[-1]
+    assert isinstance(overlay, Points), widget.results_status.text()
+    features, metadata = read_localizations(output, channel=0)
+    assert overlay.features.equals(features)
+    assert overlay.metadata["configuration"] == metadata
+
+    widget.tracking_min_length.setValue(2)
+    widget.tracking_preview_button.click()
+    qtbot.waitUntil(lambda: not widget._busy, timeout=10000)
+    assert isinstance(viewer.layers[-1], Tracks), widget.tracking_preview_status.text()
+    saved = relocated.parent / "saved-tracks"
+    saved.mkdir()
+    for filename in ("tracking.json", "tracks.parquet"):
+        (output / filename).rename(saved / filename)
+    widget.tracking_path.setText(str(saved))
+    widget.tracking_load_button.click()
+    qtbot.waitUntil(lambda: not widget._busy, timeout=10000)
+    assert isinstance(viewer.layers[-1], Tracks), widget.tracking_status.text()
+    assert viewer.layers[-1].features[tracks.columns].equals(tracks)
+    assert viewer.layers[-1].metadata["batch_results_path"] == str(saved / "tracking.json")
+
+    widget.results_use_moved_source.setChecked(True)
+    widget.results_path.setText(str(output / "localizations.parquet"))
+    assert not widget.results_use_moved_source.isChecked()
+    widget.results_use_moved_source.setChecked(True)
+    widget.layers.setCurrentIndex(1)
+    assert not widget.results_use_moved_source.isChecked()
 
 
 def test_unavailable_and_invalid_results_do_not_publish_overlays(viewer, qtbot, batch_results):

@@ -1,6 +1,7 @@
 """Preview and track independent positions in real synthetic OME files."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pyarrow.parquet as pq
@@ -108,10 +109,23 @@ def test_ome_positions_preview_and_track_independently(
         output.mkdir(parents=True)
         metadata = settings.model_dump(mode="json")
         metadata.update(series=source.series, position=source.position)
+        metadata["input_uri"] = str(
+            tmp_path / "previous-mount" / Path(source.uri).relative_to(tmp_path)
+        )
         table = result_file.replace_schema_metadata(
             {b"localize_psf": json.dumps({"metadata": metadata}).encode()}
         )
         pq.write_table(table, output / "localizations.parquet")
+
+    legacy = tmp_path / "legacy-batch" / "localizations.parquet"
+    legacy.parent.mkdir()
+    pq.write_table(table, legacy)
+    widget.results_path.setText(str(legacy))
+    widget.results_button.click()
+    qtbot.waitUntil(lambda: not widget._busy, timeout=15000)
+    selected_layer = widget.layers.currentData()
+    overlay = viewer.layers[f"Batch localizations: {selected_layer.name}"]
+    assert overlay.metadata["batch_results_path"] == str(legacy)
 
     settings_file = tmp_path / "settings.json"
     widget._config_path = settings_file

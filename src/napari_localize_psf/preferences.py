@@ -21,6 +21,8 @@ from qtpy.QtWidgets import (
     QTabWidget,
 )
 
+from .config import same_image_uri
+
 if TYPE_CHECKING:
     from napari.layers import Image
 
@@ -29,6 +31,8 @@ if TYPE_CHECKING:
 type Control = (
     QCheckBox | QComboBox | QDoubleSpinBox | QLineEdit | QSpinBox | QTableWidgetItem | QTabWidget
 )
+
+_LOCATION_FIELDS = {"data.path", "batch.output", "results.results_path", "tracking.tracking_path"}
 
 _GROUPS = {
     "data": ("path", "axes", "model", "indices", "geometry", "manual"),
@@ -156,12 +160,7 @@ class GuiPreferences(QObject):
         if self.settings.session.remember:
             # Restore the model before its parameter cells and dependent controls.
             for key, control in self.controls.items():
-                if self._source_field(key) and key not in {
-                    "data.path",
-                    "batch.output",
-                    "results.results_path",
-                    "tracking.tracking_path",
-                }:
+                if self._source_field(key) and key not in _LOCATION_FIELDS:
                     continue
                 group, field = key.split(".")
                 _set_control(control, getattr(getattr(self.settings, group), field))
@@ -257,17 +256,36 @@ class GuiPreferences(QObject):
             if (
                 self.settings.session.remember
                 and uri
-                and (uri, channel, position)
-                == (stored.source_uri, stored.source_channel, stored.source_position)
+                and (channel, position) == (stored.source_channel, stored.source_position)
+                and same_image_uri(
+                    stored.source_uri,
+                    uri,
+                    container_uri=metadata.get("container_uri", ""),
+                    allow_container=position == -1,
+                )
             ):
+                moved = uri != stored.source_uri
                 _set_control(widget.axes, self.settings.data.axes)
                 widget._refresh_geometry()
                 widget._results_available()
                 for key, control in self.controls.items():
                     if self._source_field(key) and key != "data.axes":
                         group, field = key.split(".")
-                        _set_control(control, getattr(getattr(self.settings, group), field))
-                widget._config_path = Path(stored.config_path) if stored.config_path else None
+                        value = getattr(getattr(self.settings, group), field)
+                        if (
+                            moved
+                            and key in _LOCATION_FIELDS
+                            and (
+                                key == "data.path"
+                                or not value
+                                or not Path(value).expanduser().exists()
+                            )
+                        ):
+                            continue
+                        _set_control(control, value)
+                config_path = Path(stored.config_path) if stored.config_path else None
+                if not moved or (config_path is not None and config_path.is_file()):
+                    widget._config_path = config_path
         finally:
             self._restoring = False
         self.save()
