@@ -1,5 +1,7 @@
 # Repository instructions
 
+- Never use Dask in this repository. Use TensorStore for lazy array access.
+
 - Configuration, detection, fitting policy, and batch processing belong to localize-psf.
   Keep this plugin limited to its UI, source-layer adapters, JSON export, and
   adapters to upstream tracking and motion-analysis packages.
